@@ -1097,13 +1097,31 @@ unsafe extern "C" fn entry_get_factory(id: *const c_char) -> *const c_void {
 }
 
 #[allow(non_upper_case_globals)]
+#[cfg(feature = "export-entry")]
 #[unsafe(no_mangle)]
-pub static clap_entry: clap_sys::entry::clap_plugin_entry = clap_sys::entry::clap_plugin_entry {
-    clap_version: CLAP_VERSION,
-    init: Some(entry_init),
-    deinit: Some(entry_deinit),
-    get_factory: Some(entry_get_factory),
-};
+pub static clap_entry: clap_sys::entry::clap_plugin_entry =
+    clap_sys::entry::clap_plugin_entry { clap_version: CLAP_VERSION, init: Some(entry_init), deinit: Some(entry_deinit), get_factory: Some(entry_get_factory) };
+
+// The entry points as plain C functions, for the clap-wrapper builds (VST3, AU),
+// which link this crate statically and define `clap_entry` in C++.
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn terranos_entry_init(path: *const c_char) -> bool {
+    // SAFETY: forwarded unchanged from the wrapper's clap_entry.
+    unsafe { entry_init(path) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn terranos_entry_deinit() {
+    // SAFETY: as above.
+    unsafe { entry_deinit() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn terranos_entry_get_factory(id: *const c_char) -> *const c_void {
+    // SAFETY: as above.
+    unsafe { entry_get_factory(id) }
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 # Terranos
 
-A polyphonic **wavetable synthesizer**, as a desktop app and a **CLAP plugin**.
+A polyphonic **wavetable synthesizer**, as a desktop app and a **CLAP, VST3 and AU plugin**.
 Audio runs on **Soniclaw**; the interface is built with **crug**.
 
 ![Synth page](docs/synth.png)
@@ -27,7 +27,8 @@ cargo run --release -- --device 1 --midi 0
 cargo run --release -- --preset "Arp Sequence" --page arp
 cargo run --release -- --render demo.wav --preset "FM Tine Piano"   # offline, no hardware
 
-./plugin/bundle.sh                       # build + install Terranos.clap (macOS/Linux)
+./plugin/build-formats.sh                # build + install CLAP, VST3 and AU (macOS/Linux)
+./plugin/bundle.sh                       # CLAP only, Rust only (quicker)
 ```
 
 Play with the on-screen keyboard, a MIDI controller, or the computer keyboard
@@ -58,7 +59,7 @@ modulation display, but the audio is discarded.
 ![ARP page](docs/arp.png)
 ![FX page](docs/fx.png)
 
-## CLAP plugin
+## Plugin (CLAP, VST3, AU)
 
 `plugin/` wraps the same engine and interface as a CLAP instrument:
 
@@ -68,6 +69,13 @@ modulation display, but the audio is discarded.
 * host tempo and song position drive synced LFOs, the delay and the arp;
 * the crug interface in the host's window, through a port of `egui-baseview`
   to egui 0.38 (`plugin/src/editor`, MIT) with selectable interface sizes.
+
+VST3 and AUv2 come from [clap-wrapper](https://github.com/free-audio/clap-wrapper)
+in its "clap-first" mode (`plugin/wrapper/`): cargo builds the plugin as a
+static library, and CMake links it into CLAP, VST3 and AU bundles with
+clap-wrapper's translation layer. CMake fetches clap-wrapper and the CLAP, VST3
+(MIT-licensed since 3.8) and AudioUnit SDKs. The VST3 passes Steinberg's
+validator (47/47).
 
 ![Plugin editor](docs/plugin.png)
 
@@ -102,6 +110,7 @@ are added.
 | `plugin/src/lib.rs` | CLAP entry, params, state, ports, processing |
 | `plugin/src/gui.rs` | CLAP gui extension and the plugin's interface host |
 | `plugin/src/editor/` | egui 0.38 ↔ baseview window glue |
+| `plugin/wrapper/` | CMake project: CLAP/VST3/AU bundles via clap-wrapper |
 
 **Real-time rules:** the audio callback never allocates, locks or does I/O. The
 UI writes parameters, which are atomic; notes travel through bounded SPSC

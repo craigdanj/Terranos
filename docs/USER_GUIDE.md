@@ -6,8 +6,8 @@ macros and a modulation matrix animate almost every control. An arpeggiator
 with a step pattern plays chords for you, and an effects chain finishes the
 sound. LFOs, the delay and the arpeggiator can follow the tempo.
 
-Terranos runs as a desktop app or as a **CLAP plugin** inside a DAW, with the
-same interface in both.
+Terranos runs as a desktop app or as a **CLAP, VST3 or Audio Unit plugin**
+inside a DAW, with the same interface in all of them.
 
 ---
 
@@ -808,28 +808,55 @@ start with specific devices.
 
 ![Terranos in a plugin host](plugin.png)
 
-Terranos builds as a **CLAP** instrument plugin with the full interface.
-CLAP hosts include Bitwig Studio and REAPER, among others.
+Terranos runs inside a DAW as a **CLAP**, **VST3** or **Audio Unit** (AU)
+instrument, with the full interface. Which one to use depends on your host:
+
+| Format | Hosts (examples) | Systems |
+|---|---|---|
+| **CLAP** | Bitwig Studio, REAPER, FL Studio, Studio One | macOS, Linux, Windows |
+| **VST3** | Ableton Live, Cubase, FL Studio, Studio One, REAPER, Bitwig Studio | macOS, Linux, Windows |
+| **AU** | Logic Pro, GarageBand, Ableton Live, MainStage | macOS only |
+
+The three are the same plugin: the VST3 and AU versions wrap the CLAP version
+using the open-source **clap-wrapper** project, so sounds, presets and
+behaviour are identical. Pro Tools (AAX) isn't supported.
 
 ### Build and install
 
-On macOS or Linux, from the `Terranos` folder:
+**All formats** (needs CMake 3.21 or newer, a C++ compiler — on macOS the
+Xcode command-line tools — and an internet connection the first time, to
+download the CLAP, VST3 and Audio Unit SDKs):
+
+```bash
+./plugin/build-formats.sh
+```
+
+It builds CLAP + VST3 (+ AU on macOS) in release mode and installs them:
+
+| System | Installed to |
+|---|---|
+| macOS | `~/Library/Audio/Plug-Ins/CLAP/Terranos.clap`, `…/VST3/Terranos.vst3`, `…/Components/Terranos.component` |
+| Linux | `~/.clap/Terranos.clap`, `~/.vst3/Terranos.vst3` |
+
+On macOS the script signs the bundles for local use and refreshes the Audio
+Unit list. To check the AU, run `auval -v aumu Trns Trrn` (it should end with
+*AU VALIDATION SUCCEEDED*).
+
+Use `./plugin/build-formats.sh --no-install` to build only; the bundles are in
+`target/wrapper/plugins/`.
+
+**CLAP only** (quicker, needs only Rust):
 
 ```bash
 ./plugin/bundle.sh
 ```
 
-This builds the plugin in release mode and installs it:
-
-| System | Installed to |
-|---|---|
-| macOS | `~/Library/Audio/Plug-Ins/CLAP/Terranos.clap` |
-| Linux | `~/.clap/Terranos.clap` |
-
-Use `./plugin/bundle.sh --no-install` to build only (the result is in
-`target/bundle/`). On Windows, run `cargo build --release -p terranos-clap`
-and copy `target\release\terranos_clap.dll` to
-`C:\Program Files\Common Files\CLAP\Terranos.clap`.
+**Windows:** from a Developer PowerShell in the `Terranos` folder run
+`cmake -S plugin/wrapper -B target/wrapper -DTERRANOS_FORMATS="CLAP;VST3"` and
+`cmake --build target/wrapper --config Release`, then copy
+`target\wrapper\plugins\VST3\Terranos.vst3` to
+`C:\Program Files\Common Files\VST3` and `…\CLAP\Terranos.clap` to
+`C:\Program Files\Common Files\CLAP`.
 
 Then rescan plugins in your host and add **Terranos** (vendor Terranos) to an
 instrument track.
@@ -859,10 +886,11 @@ name and any imported tables by name. To open the project on another
 computer, copy your imported `.wav` files into `~/.terranos/wavetables/` there
 too.
 
-> The plugin build is new. It has been tested by loading it into a CLAP test
-> host on Linux (parameters, notes, host tempo, state and the editor window).
-> If something misbehaves in your DAW, the troubleshooting table below covers
-> the common cases.
+> The plugin builds are new. The CLAP has been tested in a CLAP test host and
+> the VST3 passes Steinberg's VST3 validator (47 of 47 tests), with its editor
+> opening in Steinberg's sample host, on Linux. The AU builds only on macOS
+> and hasn't been tested yet. If something misbehaves in your DAW, the
+> troubleshooting table below covers the common cases.
 
 ---
 
@@ -979,7 +1007,9 @@ These apply to the desktop app. Pass options after `--`, for example
 | **Import says the file can't be read** | Terranos reads uncompressed `.wav` only (PCM up to 32-bit, or 32-bit float). Convert MP3, AIFF or compressed WAV files first. Files over 64 MB of audio are refused |
 | **"only 16 imported tables fit"** | Remove a table (right-click TABLE → Remove) or delete files from `~/.terranos/wavetables/` |
 | **A preset plays Basic Shapes instead of my table** | The imported table it used is no longer in `~/.terranos/wavetables/` (or was renamed). Copy the file back |
-| **Plugin doesn't appear in the host** | Rescan plugins. Check the file is in the folder in [section 14](#14-using-terranos-as-a-plugin) and that the host supports CLAP. On macOS, if you copied the bundle from elsewhere, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/Terranos.clap` |
+| **Plugin doesn't appear in the host** | Rescan plugins. Check the bundle is in the folder in [section 14](#14-using-terranos-as-a-plugin) and that the host supports that format (Logic needs the AU, Ableton Live and Cubase the VST3). On macOS, if you copied a bundle from elsewhere, run `xattr -dr com.apple.quarantine` on it |
+| **Audio Unit missing in Logic** | Run `auval -v aumu Trns Trrn` in Terminal and look for *AU VALIDATION SUCCEEDED*. Then in Logic open **Settings → Plug-in Manager** and click **Reset & Rescan Selection** for Terranos |
+| **`build-formats.sh` fails at the cmake step** | Install CMake 3.21+ and a C++ compiler (`xcode-select --install` on macOS). The first run needs internet access to download the SDKs |
 | **Plugin window is blank or tiny** | Choose another size in ⚙ → **Interface size**. The interface needs OpenGL |
 | **Computer keys don't play** | Click on an empty part of the window so no text box has focus. Check the octave with **Z/X**. In a plugin, your host may be using those keys |
 | **MIDI keyboard doesn't play** | Select it under **MIDI input** in ⚙; click **Refresh devices** if you plugged it in after launching |
@@ -1028,5 +1058,6 @@ These apply to the desktop app. Pass options after `--`, for example
 | Delay time | 10 ms – 2 s, or up to 4 s synced |
 | Tempo (desktop) | 40 – 240 BPM |
 | Arpeggiator | 16 steps, 1–4 octaves, up to 32 held keys |
+| Plugin formats | CLAP, VST3, AU (macOS) |
 | Plugin parameters | 338 |
 | Keyboard range | C2 – C7 on screen; full MIDI range via MIDI or Z/X |

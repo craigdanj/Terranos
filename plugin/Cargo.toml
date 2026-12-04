@@ -9,6 +9,13 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["export-entry"]
+# Export the `clap_entry` symbol (the CLAP built by cargo). The VST3/AU builds
+# in `wrapper/` link this crate as a static library without it: their own
+# entry file defines `clap_entry` from the `terranos_entry_*` functions.
+export-entry = []
+
 [dependencies]
 terranos = { path = "..", default-features = false, features = ["gui"] }
 soniclaw = { path = "../../Soniclaw/crates/soniclaw" }
