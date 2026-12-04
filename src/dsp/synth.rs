@@ -4,14 +4,19 @@
 //! Real-time rules: nothing here allocates, locks or does I/O in `process`.
 //! Parameters are read once per block; modulation is evaluated every 32 frames.
 
+use super::arp::{Arp, ArpCfg, ArpEvent};
 use super::parts::*;
 use super::shared::Shared;
 use crate::params::*;
 use crate::wavetables::Bank;
-use soniclaw::core::{AudioBuffer, AudioProcessor, Error, MidiMessage, ProcessContext, ProcessSpec};
+use soniclaw::core::{
+    AudioBuffer, AudioProcessor, Error, MidiMessage, ProcessContext, ProcessSpec,
+};
 use std::sync::Arc;
 
 pub const VOICES: usize = 16;
+/// Peak FM index (radians) at full FM amount.
+const FM_DEPTH: f32 = 8.0;
 const UNISON: usize = 7;
 const SUB: usize = 32;
 
@@ -30,6 +35,8 @@ struct Cfg {
     spread: [f32; 2],
     warp_mode: [usize; 2],
     warp: [f32; 2],
+    kind: [usize; 2],
+    ratio: [f32; 2],
     noise: f32,
     f_kind: [usize; 2],
     f_cut: [f32; 2],
@@ -48,6 +55,7 @@ struct Cfg {
     mode: usize,
     glide: f32,
     bend_range: f32,
+    arp: ArpCfg,
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +74,8 @@ struct Voice {
     lfo_held: [f32; 2],
     random: f32,
     phases: [[f32; UNISON]; 2],
+    /// FM modulator phases.
+    mphases: [[f32; UNISON]; 2],
     filters: [[Filter; 2]; 2],
     rng: Rng,
     mods: [f32; ND],
@@ -88,6 +98,7 @@ impl Default for Voice {
             lfo_held: [0.0; 2],
             random: 0.0,
             phases: [[0.0; UNISON]; 2],
+            mphases: [[0.0; UNISON]; 2],
             filters: [[Filter::default(); 2]; 2],
             rng: Rng(0x1234_5678),
             mods: [0.0; ND],
@@ -99,6 +110,7 @@ impl Default for Voice {
 #[derive(Clone, Copy, Default)]
 struct Osc {
     inc: f32,
+    minc: f32,
     sync: f32,
     level: usize,
     gl: f32,
@@ -122,6 +134,12 @@ pub struct TerranosSynth {
     free_lfo: [f32; 2],
     last_voice: usize,
     seed: u32,
+    arp: Arp,
+    arp_was_on: bool,
+    latch_was_on: bool,
+    /// Tempo for this block, and whether the host's transport is rolling.
+    bpm: f32,
+    host_running: bool,
 }
 
 impl TerranosSynth {
@@ -143,6 +161,29 @@ impl TerranosSynth {
             free_lfo: [0.0; 2],
             last_voice: 0,
             seed: 0x9E37_79B9,
+            arp: Arp::default(),
+            arp_was_on: false,
+            latch_was_on: false,
+            bpm: 120.0,
+            host_running: false,
+        }
+    }
+
+    /// Pick up a bank queued by the UI (wavetable import). `try_lock` only: never blocks.
+    fn swap_bank(&mut self) {
+        let Ok(mut out) = self.shared.bank_out.try_lock() else {
+            return;
+        };
+        if out.is_some() {
+            // the UI hasn't collected the last one yet; try next block
+            return;
+        }
+        let Ok(mut inbox) = self.shared.bank_in.try_lock() else {
+            return;
+        };
+        if let Some(b) = inbox.take() {
+            // the old bank goes back to the UI thread to be freed there
+            *out = Some(std::mem::replace(&mut self.bank, b));
         }
     }
 
@@ -164,6 +205,8 @@ impl TerranosSynth {
             c.spread[e] = ep.spread.get();
             c.warp_mode[e] = idx(&ep.warp_mode).min(3);
             c.warp[e] = ep.warp.get();
+            c.kind[e] = idx(&ep.kind).min(2);
+            c.ratio[e] = FM_RATIOS[idx(&ep.ratio).min(FM_RATIOS.len() - 1)];
             let fp = &p.filt[e];
             c.f_kind[e] = idx(&fp.kind).min(4);
             c.f_cut[e] = fp.cutoff.get();
@@ -174,7 +217,11 @@ impl TerranosSynth {
             c.env[e] = [ev.a.get(), ev.d.get(), ev.s.get(), ev.r.get()];
             let l = &p.lfo[e];
             c.lfo_shape[e] = idx(&l.shape).min(5);
-            c.lfo_rate[e] = l.rate.get();
+            c.lfo_rate[e] = if l.sync.get() > 0.5 {
+                1.0 / div_seconds(idx(&l.div), self.bpm)
+            } else {
+                l.rate.get()
+            };
             c.lfo_retrig[e] = l.retrig.get() > 0.5;
         }
         c.noise = p.noise.get();
@@ -192,6 +239,7 @@ impl TerranosSynth {
         c.mode = idx(&p.mode).min(2);
         c.glide = p.glide.get();
         c.bend_range = p.bend.get();
+        c.arp = ArpCfg::read(&p.arp);
         // UI wheel and hardware CC1 share one value; the UI wins when it moves
         let w = p.wheel.get();
         if (w - self.wheel).abs() > 1e-4 {
@@ -201,7 +249,10 @@ impl TerranosSynth {
 
     fn start_voice(&mut self, v: usize, note: u8, velocity: f32, legato: bool) {
         self.clock += 1;
-        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        self.seed = self
+            .seed
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
         let retrig = self.cfg.lfo_retrig;
         let free = self.free_lfo;
         let voice = &mut self.voices[v];
@@ -245,7 +296,11 @@ impl TerranosSynth {
             // poly: free voice, else steal the oldest (released voices first)
             let v = (0..VOICES)
                 .find(|&i| !self.voices[i].active)
-                .or_else(|| (0..VOICES).filter(|&i| !self.voices[i].gate).min_by_key(|&i| self.voices[i].age))
+                .or_else(|| {
+                    (0..VOICES)
+                        .filter(|&i| !self.voices[i].gate)
+                        .min_by_key(|&i| self.voices[i].age)
+                })
                 .unwrap_or_else(|| (0..VOICES).min_by_key(|&i| self.voices[i].age).unwrap_or(0));
             self.start_voice(v, note, velocity, false);
         } else {
@@ -301,18 +356,87 @@ impl TerranosSynth {
         }
     }
 
+    fn key_on(&mut self, note: u8, vel: u8) {
+        if self.cfg.arp.on {
+            let cfg = self.cfg.arp;
+            self.arp.key_on(note, vel, &cfg, self.host_running);
+        } else {
+            self.note_on(note, vel);
+        }
+    }
+
+    fn key_off(&mut self, note: u8) {
+        if self.cfg.arp.on {
+            let cfg = self.cfg.arp;
+            self.arp.key_off(note, &cfg);
+        } else {
+            self.note_off(note);
+        }
+    }
+
+    fn arp_event(&mut self, e: ArpEvent) {
+        match e {
+            ArpEvent::On(n, v) => self.note_on(n, v),
+            ArpEvent::Off(n) => self.note_off(n),
+        }
+    }
+
+    /// Run every arp event due now.
+    fn arp_fire(&mut self) {
+        let cfg = self.cfg.arp;
+        let mut buf = [ArpEvent::Off(0); 48];
+        let mut n = 0;
+        self.arp.fire(&cfg, &mut |e| {
+            if n < buf.len() {
+                buf[n] = e;
+                n += 1;
+            }
+        });
+        for e in &buf[..n] {
+            self.arp_event(*e);
+        }
+    }
+
+    fn arp_clear(&mut self) {
+        let mut buf = [ArpEvent::Off(0); 16];
+        let mut n = 0;
+        self.arp.clear(&mut |e| {
+            if n < buf.len() {
+                buf[n] = e;
+                n += 1;
+            }
+        });
+        for e in &buf[..n] {
+            self.arp_event(*e);
+        }
+    }
+
     fn handle(&mut self, m: MidiMessage) {
         match m {
-            MidiMessage::NoteOn { note, velocity, .. } if velocity > 0 => self.note_on(note, velocity),
-            MidiMessage::NoteOn { note, .. } | MidiMessage::NoteOff { note, .. } => self.note_off(note),
-            MidiMessage::NoteOnId { note, velocity, .. } => self.note_on(note, (velocity * 127.0) as u8),
+            MidiMessage::NoteOn { note, velocity, .. } if velocity > 0 => {
+                self.key_on(note, velocity)
+            }
+            MidiMessage::NoteOn { note, .. } | MidiMessage::NoteOff { note, .. } => {
+                self.key_off(note)
+            }
+            MidiMessage::NoteOnId { note, velocity, .. } => {
+                self.key_on(note, (velocity * 127.0).round().clamp(1.0, 127.0) as u8)
+            }
             MidiMessage::PitchBend { value, .. } => self.bend = (value as f32 - 8192.0) / 8192.0,
             MidiMessage::ChannelPressure { value, .. } => self.after = value as f32 / 127.0,
-            MidiMessage::ControlChange { controller: 1, value, .. } => {
+            MidiMessage::ControlChange {
+                controller: 1,
+                value,
+                ..
+            } => {
                 self.wheel = value as f32 / 127.0;
                 let _ = self.params.wheel.set(self.wheel);
             }
-            MidiMessage::ControlChange { controller: 64, value, .. } => {
+            MidiMessage::ControlChange {
+                controller: 64,
+                value,
+                ..
+            } => {
                 self.sustain = value >= 64;
                 if !self.sustain {
                     for v in &mut self.voices {
@@ -327,7 +451,13 @@ impl TerranosSynth {
                     }
                 }
             }
-            MidiMessage::ControlChange { controller: 123, .. } | MidiMessage::AllNotesOff => self.release_all(),
+            MidiMessage::ControlChange {
+                controller: 123, ..
+            }
+            | MidiMessage::AllNotesOff => {
+                self.arp_clear();
+                self.release_all();
+            }
             _ => {}
         }
     }
@@ -342,7 +472,10 @@ impl TerranosSynth {
         let c = self.cfg;
         let bank = &*self.bank;
         let amp_c = EnvCoefs::new(c.amp[0], c.amp[1], c.amp[2], c.amp[3], sr);
-        let env_c = [EnvCoefs::new(c.env[0][0], c.env[0][1], c.env[0][2], c.env[0][3], sr), EnvCoefs::new(c.env[1][0], c.env[1][1], c.env[1][2], c.env[1][3], sr)];
+        let env_c = [
+            EnvCoefs::new(c.env[0][0], c.env[0][1], c.env[0][2], c.env[0][3], sr),
+            EnvCoefs::new(c.env[1][0], c.env[1][1], c.env[1][2], c.env[1][3], sr),
+        ];
         let dt = n as f32 / sr;
         for i in 0..2 {
             self.free_lfo[i] = (self.free_lfo[i] + c.lfo_rate[i] * dt).fract();
@@ -408,17 +541,43 @@ impl TerranosSynth {
                 pos[e] = (c.pos[e] + m[D_POS[e]]).clamp(0.0, 1.0);
                 lvl[e] = (c.level[e] + m[D_LEVEL[e]]).clamp(0.0, 1.0);
                 warp[e] = (c.warp[e] + m[D_WARP[e]]).clamp(0.0, 1.0);
-                let det = if e == 0 { detune } else { (c.detune[1] + m[D_DETUNE]).clamp(0.0, 1.0) };
+                let det = if e == 0 {
+                    detune
+                } else {
+                    (c.detune[1] + m[D_DETUNE]).clamp(0.0, 1.0)
+                };
                 let base = v.pitch + c.coarse[e] + c.fine[e] * 0.01 + m[D_PITCH[e]] + bend;
                 let nu = c.unison[e];
-                let sync = if c.warp_mode[e] == 2 { 1.0 + warp[e] * 7.0 } else { 1.0 };
+                let sync = if c.kind[e] == ENG_WAVE && c.warp_mode[e] == 2 {
+                    1.0 + warp[e] * 7.0
+                } else {
+                    1.0
+                };
+                // FM: the modulator's sidebands widen the spectrum; pick a mip level that covers them
+                let fm_bw = if c.kind[e] == ENG_FM {
+                    1.0 + c.ratio[e] * (1.0 + warp[e] * FM_DEPTH)
+                } else {
+                    1.0
+                };
                 for u in 0..nu {
-                    let spread = if nu > 1 { u as f32 / (nu - 1) as f32 * 2.0 - 1.0 } else { 0.0 };
+                    let spread = if nu > 1 {
+                        u as f32 / (nu - 1) as f32 * 2.0 - 1.0
+                    } else {
+                        0.0
+                    };
                     let hz = 440.0 * ((base + spread * det * 0.6 - 69.0) / 12.0).exp2();
                     let pan = (c.pan[e] + spread * c.spread[e]).clamp(-1.0, 1.0);
                     let a = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
                     let g = lvl[e] / (nu as f32).sqrt();
-                    osc[e][u] = Osc { inc: hz / sr, sync, level: bank.level_for(hz * sync, sr), gl: a.cos() * g, gr: a.sin() * g };
+                    let inc = hz / sr;
+                    osc[e][u] = Osc {
+                        inc,
+                        minc: inc * c.ratio[e],
+                        sync,
+                        level: bank.level_for(hz * sync * fm_bw, sr),
+                        gl: a.cos() * g,
+                        gr: a.sin() * g,
+                    };
                 }
             }
             // filters
@@ -427,14 +586,23 @@ impl TerranosSynth {
                 let oct = m[D_CUT[d]] + c.f_key[f] * key / 12.0;
                 (c.f_cut[f] * oct.exp2()).clamp(20.0, 20_000.0)
             };
-            let f1 = FilterCoef::new(c.f_kind[0], fc(0, 0), (c.f_res[0] + m[D_RES]).clamp(0.0, 1.0), c.f_drive[0], sr);
+            let f1 = FilterCoef::new(
+                c.f_kind[0],
+                fc(0, 0),
+                (c.f_res[0] + m[D_RES]).clamp(0.0, 1.0),
+                c.f_drive[0],
+                sr,
+            );
             let f2 = FilterCoef::new(c.f_kind[1], fc(1, 1), c.f_res[1], c.f_drive[1], sr);
             let vel_gain = 1.0 - c.velocity + c.velocity * v.velocity;
             let amp_mod = (1.0 + m[D_AMP]).clamp(0.0, 2.0);
             let pan = m[D_PAN].clamp(-1.0, 1.0);
             let (pl, pr) = {
                 let a = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-                (a.cos() * std::f32::consts::SQRT_2, a.sin() * std::f32::consts::SQRT_2)
+                (
+                    a.cos() * std::f32::consts::SQRT_2,
+                    a.sin() * std::f32::consts::SQRT_2,
+                )
             };
             // --- audio rate
             for frame in out.chunks_exact_mut(ch) {
@@ -445,6 +613,7 @@ impl TerranosSynth {
                     }
                     let mode = c.warp_mode[e];
                     let w = warp[e];
+                    let kind = c.kind[e];
                     for u in 0..c.unison[e] {
                         let o = &osc[e][u];
                         let mut ph = v.phases[e][u] + o.inc;
@@ -452,16 +621,32 @@ impl TerranosSynth {
                             ph -= 1.0;
                         }
                         v.phases[e][u] = ph;
-                        let x = match mode {
-                            1 => ph.powf(1.0 + w * 3.0),
-                            2 => (ph * o.sync).fract(),
-                            3 => {
-                                let mir = if ph < 0.5 { ph * 2.0 } else { 2.0 - ph * 2.0 };
-                                ph + (mir * 0.5 - ph) * w
+                        let s = match kind {
+                            ENG_ANALOG => analog(ph, o.inc, pos[e], 0.5 - w * 0.45),
+                            ENG_FM => {
+                                let mut mp = v.mphases[e][u] + o.minc;
+                                if mp >= 1.0 {
+                                    mp -= mp.floor();
+                                }
+                                v.mphases[e][u] = mp;
+                                let pm =
+                                    fast_sin(mp) * w * FM_DEPTH * (1.0 / std::f32::consts::TAU);
+                                let x = ph + pm;
+                                bank.read(c.table[e], x - x.floor(), pos[e], o.level)
                             }
-                            _ => ph,
+                            _ => {
+                                let x = match mode {
+                                    1 => ph.powf(1.0 + w * 3.0),
+                                    2 => (ph * o.sync).fract(),
+                                    3 => {
+                                        let mir = if ph < 0.5 { ph * 2.0 } else { 2.0 - ph * 2.0 };
+                                        ph + (mir * 0.5 - ph) * w
+                                    }
+                                    _ => ph,
+                                };
+                                bank.read(c.table[e], x, pos[e], o.level)
+                            }
                         };
-                        let s = bank.read(c.table[e], x, pos[e], o.level);
                         l += s * o.gl;
                         r += s * o.gr;
                     }
@@ -479,7 +664,10 @@ impl TerranosSynth {
                             let a = v.filters[0][k].process(&f1, x);
                             v.filters[1][k].process(&f2, a)
                         }
-                        1 => 0.5 * (v.filters[0][k].process(&f1, x) + v.filters[1][k].process(&f2, x)),
+                        1 => {
+                            0.5 * (v.filters[0][k].process(&f1, x)
+                                + v.filters[1][k].process(&f2, x))
+                        }
                         _ => v.filters[0][k].process(&f1, x),
                     };
                 }
@@ -516,12 +704,46 @@ impl AudioProcessor for TerranosSynth {
         }
         self.held_n = 0;
         self.sustain = false;
+        self.arp = Arp::default();
     }
 
     fn process(&mut self, buffer: &mut AudioBuffer<'_>, context: &ProcessContext<'_>) {
         let ch = buffer.channels();
         let frames = buffer.frames();
+        self.swap_bank();
+        // --- clock: the host's tempo when hosted, else the BPM parameter
+        let t = context.transport;
+        let hosted = self
+            .shared
+            .host_clock
+            .load(std::sync::atomic::Ordering::Relaxed);
+        self.bpm = if hosted && t.tempo.is_finite() && t.tempo > 0.0 {
+            t.tempo as f32
+        } else {
+            self.params.bpm.get()
+        };
+        self.bpm = self.bpm.clamp(20.0, 999.0);
+        self.shared.set_tempo(self.bpm);
+        self.host_running = hosted && t.playing;
         self.read_cfg();
+        let beats_per_frame = self.bpm as f64 / 60.0 / self.sr as f64;
+        // arp switched on/off or latch released
+        if self.cfg.arp.on != self.arp_was_on {
+            self.arp_clear();
+            self.release_all();
+            self.arp_was_on = self.cfg.arp.on;
+        }
+        if self.latch_was_on && !self.cfg.arp.latch {
+            self.arp.unlatch();
+        }
+        self.latch_was_on = self.cfg.arp.latch;
+        // follow the host's song position when it is rolling; re-align after jumps,
+        // loops and rate changes either way
+        let host_beat = self
+            .host_running
+            .then_some(t.sample_position as f64 * beats_per_frame);
+        let acfg = self.cfg.arp;
+        self.arp.retime(host_beat, &acfg);
         let data = buffer.samples_mut();
         data.fill(0.0);
         let events = context.events;
@@ -533,10 +755,29 @@ impl AudioProcessor for TerranosSynth {
                 ei += 1;
             }
             let next = events.get(ei).map_or(frames, |e| e.frame.max(pos + 1));
-            let end = (pos + SUB).min(next).min(frames);
+            let mut end = (pos + SUB).min(next).min(frames);
+            if self.cfg.arp.on {
+                let cfg = self.cfg.arp;
+                if self.arp.beats_to_event(&cfg) * 1.0 < 0.5 * beats_per_frame {
+                    self.arp_fire();
+                }
+                let d = self.arp.beats_to_event(&cfg);
+                if d < f64::MAX {
+                    let f = (d / beats_per_frame).ceil().max(1.0);
+                    if f < (end - pos) as f64 {
+                        end = pos + f as usize;
+                    }
+                }
+            }
             self.render(&mut data[pos * ch..end * ch], ch);
+            self.arp.beat += (end - pos) as f64 * beats_per_frame;
             pos = end;
         }
+        self.shared.set_arp_step(if self.cfg.arp.on {
+            self.arp.shown_step
+        } else {
+            -1
+        });
         while ei < events.len() {
             self.handle(events[ei].message);
             ei += 1;
@@ -552,7 +793,15 @@ impl AudioProcessor for TerranosSynth {
             }
         }
         let lv = &self.voices[self.last_voice];
-        let live_pos = [(self.cfg.pos[0] + lv.mods[D_POS[0]]).clamp(0.0, 1.0), (self.cfg.pos[1] + lv.mods[D_POS[1]]).clamp(0.0, 1.0)];
-        self.shared.publish_voices(count, notes, if lv.active { Some(live_pos) } else { None }, lv.amp.level);
+        let live_pos = [
+            (self.cfg.pos[0] + lv.mods[D_POS[0]]).clamp(0.0, 1.0),
+            (self.cfg.pos[1] + lv.mods[D_POS[1]]).clamp(0.0, 1.0),
+        ];
+        self.shared.publish_voices(
+            count,
+            notes,
+            if lv.active { Some(live_pos) } else { None },
+            lv.amp.level,
+        );
     }
 }

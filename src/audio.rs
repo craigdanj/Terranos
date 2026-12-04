@@ -92,6 +92,12 @@ impl Audio {
         }
     }
 
+    /// Use `bank` for engines built from now on (the running engine is told
+    /// separately through `Shared`).
+    pub fn set_bank(&mut self, bank: Arc<Bank>) {
+        self.bank = bank;
+    }
+
     pub fn output_devices() -> Vec<String> {
         OutputHost::devices().unwrap_or_default()
     }
@@ -111,18 +117,23 @@ impl Audio {
             let (ui_tx, ui_rx) = event_channel(512, telemetry.clone());
             let (midi_tx, midi_rx) = event_channel(1024, telemetry.clone());
             match build_engine(&self.params, &self.bank, &self.shared, Some(tap_tx)) {
-                Ok(engine) => match OutputHost::start(engine, device, BLOCK, vec![ui_rx, midi_rx], telemetry) {
-                    Ok(host) => {
-                        self.status = format!("{} · {} Hz", host.device_name, host.spec.sample_rate);
-                        self.sample_rate = host.spec.sample_rate;
-                        self.host = Some(host);
-                        self.ui = NoteSink::Live(ui_tx);
-                        *self.midi.lock().unwrap_or_else(|e| e.into_inner()) = NoteSink::Live(midi_tx);
-                        self.live = true;
-                        return;
+                Ok(engine) => {
+                    match OutputHost::start(engine, device, BLOCK, vec![ui_rx, midi_rx], telemetry)
+                    {
+                        Ok(host) => {
+                            self.status =
+                                format!("{} · {} Hz", host.device_name, host.spec.sample_rate);
+                            self.sample_rate = host.spec.sample_rate;
+                            self.host = Some(host);
+                            self.ui = NoteSink::Live(ui_tx);
+                            *self.midi.lock().unwrap_or_else(|e| e.into_inner()) =
+                                NoteSink::Live(midi_tx);
+                            self.live = true;
+                            return;
+                        }
+                        Err(e) => self.status = format!("No audio output ({e}) — preview mode"),
                     }
-                    Err(e) => self.status = format!("No audio output ({e}) — preview mode"),
-                },
+                }
                 Err(e) => self.status = format!("Engine error: {e:?}"),
             }
             // tap producer was consumed by the failed engine; make a new pair
@@ -140,7 +151,14 @@ impl Audio {
             return;
         };
         let sr = 48_000.0;
-        if engine.prepare(ProcessSpec { sample_rate: sr, max_block_frames: BLOCK, channels: 2 }).is_err() {
+        if engine
+            .prepare(ProcessSpec {
+                sample_rate: sr,
+                max_block_frames: BLOCK,
+                channels: 2,
+            })
+            .is_err()
+        {
             return;
         }
         self.sample_rate = sr;
@@ -158,10 +176,16 @@ impl Audio {
                 while !s2.load(Ordering::Relaxed) {
                     events.clear();
                     while let Ok(m) = ui_rx.pop() {
-                        events.push(Event { frame: 0, message: m });
+                        events.push(Event {
+                            frame: 0,
+                            message: m,
+                        });
                     }
                     while let Ok(m) = midi_rx.pop() {
-                        events.push(Event { frame: 0, message: m });
+                        events.push(Event {
+                            frame: 0,
+                            message: m,
+                        });
                     }
                     events.truncate(256);
                     let _ = engine.process(&mut buf, &events);
@@ -208,14 +232,25 @@ impl Audio {
     }
 
     pub fn note_on(&mut self, note: u8, velocity: u8) {
-        self.ui.send(MidiMessage::NoteOn { channel: 0, note, velocity: velocity.clamp(1, 127) });
+        self.ui.send(MidiMessage::NoteOn {
+            channel: 0,
+            note,
+            velocity: velocity.clamp(1, 127),
+        });
     }
     pub fn note_off(&mut self, note: u8) {
-        self.ui.send(MidiMessage::NoteOff { channel: 0, note, velocity: 0 });
+        self.ui.send(MidiMessage::NoteOff {
+            channel: 0,
+            note,
+            velocity: 0,
+        });
     }
     pub fn pitch_bend(&mut self, v: f32) {
         let value = ((v.clamp(-1.0, 1.0) + 1.0) * 8191.5) as u16;
-        self.ui.send(MidiMessage::PitchBend { channel: 0, value: value.min(16383) });
+        self.ui.send(MidiMessage::PitchBend {
+            channel: 0,
+            value: value.min(16383),
+        });
     }
     pub fn panic(&mut self) {
         self.ui.send(MidiMessage::AllNotesOff);

@@ -158,7 +158,12 @@ impl SvfCoef {
         let k = 2.0 - 1.96 * res.clamp(0.0, 1.0);
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
-        Self { a1, a2, a3: g * a2, k }
+        Self {
+            a1,
+            a2,
+            a3: g * a2,
+            k,
+        }
     }
 }
 
@@ -272,5 +277,93 @@ mod tests {
             }
         }
         assert!(e / 2400.0 < 1e-4, "{e}");
+    }
+}
+
+/// PolyBLEP residual for a discontinuity at phase 0 (`dt` = phase increment).
+#[inline]
+fn poly_blep(t: f32, dt: f32) -> f32 {
+    if t < dt {
+        let x = t / dt;
+        x + x - x * x - 1.0
+    } else if t > 1.0 - dt {
+        let x = (t - 1.0) / dt;
+        x * x + x + x + 1.0
+    } else {
+        0.0
+    }
+}
+
+/// Virtual-analog oscillator. `shape` morphs triangle → saw (0..0.5) → pulse
+/// (0.5..1); `pw` is the pulse width (0.05..0.5). Saw and pulse edges are
+/// smoothed with PolyBLEP; the pulse's DC offset is removed.
+#[inline]
+pub fn analog(ph: f32, dt: f32, shape: f32, pw: f32) -> f32 {
+    let dt = dt.clamp(1e-6, 0.45);
+    let saw = 2.0 * ph - 1.0 - poly_blep(ph, dt);
+    let shape = shape.clamp(0.0, 1.0);
+    if shape < 0.5 {
+        let tri = 1.0 - 4.0 * (ph - 0.5).abs();
+        let k = shape * 2.0;
+        tri + (saw - tri) * k
+    } else {
+        let pw = pw.clamp(0.02, 0.5);
+        let mut pulse = if ph < pw { 1.0 } else { -1.0 };
+        pulse += poly_blep(ph, dt);
+        let t2 = ph - pw;
+        pulse -= poly_blep(t2 - t2.floor(), dt);
+        pulse -= 2.0 * pw - 1.0;
+        let k = (shape - 0.5) * 2.0;
+        saw + (pulse - saw) * k
+    }
+}
+
+/// sin(2π·x) for x in 0..1, accurate to ~1e-3 — plenty for an FM modulator.
+#[inline]
+pub fn fast_sin(x: f32) -> f32 {
+    // parabolic approximation with one refinement step
+    let t = x - x.floor();
+    let y = if t < 0.5 {
+        16.0 * t * (0.5 - t)
+    } else {
+        -16.0 * (t - 0.5) * (1.0 - t)
+    };
+    0.225 * (y * y.abs() - y) + y
+}
+
+#[cfg(test)]
+mod osc_tests {
+    use super::*;
+
+    #[test]
+    fn fast_sin_is_close() {
+        for i in 0..1000 {
+            let x = i as f32 / 1000.0;
+            assert!(
+                (fast_sin(x) - (x * std::f32::consts::TAU).sin()).abs() < 2e-3,
+                "{x}"
+            );
+        }
+    }
+
+    #[test]
+    fn analog_shapes_are_bounded_and_dc_free() {
+        for &shape in &[0.0, 0.25, 0.5, 0.75, 1.0] {
+            for &pw in &[0.5, 0.2, 0.05] {
+                let n = 4800;
+                let dt = 1.0 / 480.0;
+                let mut sum = 0.0;
+                for i in 0..n {
+                    let v = analog((i as f32 * dt).fract(), dt, shape, pw);
+                    assert!(v.abs() <= 2.0);
+                    sum += v;
+                }
+                assert!(
+                    (sum / n as f32).abs() < 0.02,
+                    "shape {shape} pw {pw} dc {}",
+                    sum / n as f32
+                );
+            }
+        }
     }
 }
