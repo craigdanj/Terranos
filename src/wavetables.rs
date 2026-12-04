@@ -10,6 +10,8 @@
 use soniclaw::core::Error;
 use soniclaw::dsp::advanced::spectral::{Complex32, FftProcessor};
 use std::f32::consts::{PI, TAU};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Generation resolution of one frame.
 pub const FRAME_LEN: usize = 2048;
@@ -29,34 +31,41 @@ struct Frame {
 }
 
 pub struct Table {
-    pub name: &'static str,
+    pub name: String,
+    /// Imported by the user (not a factory table).
+    pub user: bool,
     frames: Vec<Frame>,
     /// Down-sampled frames for drawing.
     pub display: Vec<Vec<f32>>,
 }
 
 pub struct Bank {
-    pub tables: Vec<Table>,
+    pub tables: Vec<Arc<Table>>,
     /// `levels[k]` = highest harmonic kept at mip level k.
     harmonics: Vec<usize>,
+    /// How many of `tables` are factory tables (the rest are imported).
+    factory: usize,
 }
 
 impl Bank {
-    pub fn names(&self) -> Vec<&'static str> {
-        self.tables.iter().map(|t| t.name).collect()
+    pub fn names(&self) -> Vec<String> {
+        self.tables.iter().map(|t| t.name.clone()).collect()
     }
 
     /// Mip level to use for a fundamental of `hz` at `sr`.
     #[inline]
     pub fn level_for(&self, hz: f32, sr: f32) -> usize {
         let max = (sr * 0.45 / hz.max(1.0)) as usize;
-        self.harmonics.iter().position(|h| *h <= max).unwrap_or(self.harmonics.len() - 1)
+        self.harmonics
+            .iter()
+            .position(|h| *h <= max)
+            .unwrap_or(self.harmonics.len() - 1)
     }
 
     /// Read table `t` at `phase` (0..1), `pos` (0..1 across frames), mip `level`.
     #[inline]
     pub fn read(&self, t: usize, phase: f32, pos: f32, level: usize) -> f32 {
-        let table = &self.tables[t];
+        let table = &self.tables[t.min(self.tables.len() - 1)];
         let n = table.frames.len();
         let fp = pos.clamp(0.0, 1.0) * (n - 1) as f32;
         let a = fp as usize;
@@ -103,7 +112,13 @@ fn hash(n: u32) -> f32 {
 
 fn basic_shapes(t: f32, x: f32) -> f32 {
     let sine = (TAU * x).sin();
-    let tri = if x < 0.25 { 4.0 * x } else if x < 0.75 { 2.0 - 4.0 * x } else { 4.0 * x - 4.0 };
+    let tri = if x < 0.25 {
+        4.0 * x
+    } else if x < 0.75 {
+        2.0 - 4.0 * x
+    } else {
+        4.0 * x - 4.0
+    };
     let saw = 1.0 - 2.0 * ((x + 0.5) % 1.0);
     let sq = if x < 0.5 { 1.0 } else { -1.0 };
     let s = t * 3.0;
@@ -117,19 +132,33 @@ fn basic_shapes(t: f32, x: f32) -> f32 {
 fn harmonic_sweep(t: f32, x: f32) -> f32 {
     let n = 1.0 + t * 63.0;
     additive(x, n.ceil() as usize, |k| {
-        let w = if (k as f32) > n.floor() { n.fract() } else { 1.0 };
+        let w = if (k as f32) > n.floor() {
+            n.fract()
+        } else {
+            1.0
+        };
         w / k as f32
     })
 }
 
 fn pwm(t: f32, x: f32) -> f32 {
     let w = lerp(0.5, 0.04, t);
-    if x < w { 1.0 } else { -1.0 }
+    if x < w {
+        1.0
+    } else {
+        -1.0
+    }
 }
 
 fn vowels(t: f32, x: f32) -> f32 {
     // (F1, F2, F3) for A E I O U, relative to a 110 Hz fundamental
-    const V: [[f32; 3]; 5] = [[800.0, 1150.0, 2900.0], [400.0, 1700.0, 2600.0], [300.0, 2200.0, 3000.0], [450.0, 800.0, 2830.0], [325.0, 700.0, 2530.0]];
+    const V: [[f32; 3]; 5] = [
+        [800.0, 1150.0, 2900.0],
+        [400.0, 1700.0, 2600.0],
+        [300.0, 2200.0, 3000.0],
+        [450.0, 800.0, 2830.0],
+        [325.0, 700.0, 2530.0],
+    ];
     let s = t * 4.0;
     let i = (s as usize).min(3);
     let f = s - i as f32;
@@ -159,7 +188,11 @@ fn wavefold(t: f32, x: f32) -> f32 {
 
 fn phase_distortion(t: f32, x: f32) -> f32 {
     let d = lerp(0.5, 0.02, t);
-    let xp = if x < d { x * 0.5 / d } else { 0.5 + (x - d) * 0.5 / (1.0 - d) };
+    let xp = if x < d {
+        x * 0.5 / d
+    } else {
+        0.5 + (x - d) * 0.5 / (1.0 - d)
+    };
     -(TAU * xp).cos()
 }
 
@@ -173,7 +206,12 @@ fn digital(t: f32, x: f32) -> f32 {
 fn drawbars(t: f32, x: f32) -> f32 {
     // Hammond footages 16', 5⅓', 8', 4', 2⅔', 2', 1⅗', 1⅓', 1' as harmonic multiples of 16'
     const H: [f32; 9] = [0.5, 1.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0];
-    const REG: [[f32; 9]; 4] = [[8.0, 8.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [8.0, 6.0, 8.0, 6.0, 4.0, 0.0, 0.0, 0.0, 0.0], [8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0], [0.0, 0.0, 8.0, 0.0, 0.0, 6.0, 0.0, 6.0, 8.0]];
+    const REG: [[f32; 9]; 4] = [
+        [8.0, 8.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [8.0, 6.0, 8.0, 6.0, 4.0, 0.0, 0.0, 0.0, 0.0],
+        [8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0],
+        [0.0, 0.0, 8.0, 0.0, 0.0, 6.0, 0.0, 6.0, 8.0],
+    ];
     let s = t * 3.0;
     let i = (s as usize).min(2);
     let f = s - i as f32;
@@ -187,7 +225,9 @@ fn drawbars(t: f32, x: f32) -> f32 {
 
 fn comb(t: f32, x: f32) -> f32 {
     let spacing = 0.04 + t * 0.35;
-    additive(x, 96, |k| (0.5 + 0.5 * (TAU * k as f32 * spacing).cos()).powi(2) / (k as f32).powf(0.6))
+    additive(x, 96, |k| {
+        (0.5 + 0.5 * (TAU * k as f32 * spacing).cos()).powi(2) / (k as f32).powf(0.6)
+    })
 }
 
 fn chaos(t: f32, x: f32) -> f32 {
@@ -215,63 +255,280 @@ const FACTORY: [(&str, Gen); 12] = [
     ("Chaos", chaos),
 ];
 
+/// FFT plans and mip layout shared by every table build.
+pub struct Builder {
+    harmonics: Vec<usize>,
+    sizes: Vec<usize>,
+    full: FftProcessor,
+    ffts: Vec<FftProcessor>,
+}
+
+impl Builder {
+    pub fn new() -> Result<Self, Error> {
+        let mut harmonics = vec![];
+        let mut h = TOP_HARMONIC;
+        while h >= 1 {
+            harmonics.push(h);
+            h /= 2;
+        }
+        let sizes: Vec<usize> = harmonics
+            .iter()
+            .map(|h| (h * 4).next_power_of_two().clamp(64, FRAME_LEN))
+            .collect();
+        let ffts = sizes
+            .iter()
+            .map(|s| FftProcessor::new(*s))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            harmonics,
+            sizes,
+            full: FftProcessor::new(FRAME_LEN)?,
+            ffts,
+        })
+    }
+
+    /// Band-limit and normalise one frame of `FRAME_LEN` samples.
+    fn frame(&mut self, samples: &[f32]) -> Result<Frame, Error> {
+        let mut spec: Vec<Complex32> = samples.iter().map(|x| Complex32::new(*x, 0.0)).collect();
+        self.full.forward(&mut spec)?;
+        spec[0] = Complex32::default(); // remove DC
+        let mut levels = vec![];
+        for (li, &hmax) in self.harmonics.iter().enumerate() {
+            let n = self.sizes[li];
+            let mut bins = vec![Complex32::default(); n];
+            for k in 1..=hmax.min(n / 2 - 1) {
+                // scale keeps amplitude when the inverse length changes
+                let s = n as f32 / FRAME_LEN as f32;
+                bins[k] = spec[k] * s;
+                bins[n - k] = spec[FRAME_LEN - k] * s;
+            }
+            self.ffts[li].inverse(&mut bins)?;
+            levels.push(Level {
+                data: bins.iter().map(|c| c.re).collect(),
+                mask: n - 1,
+            });
+        }
+        Ok(Frame { levels })
+    }
+
+    /// Build a table from frames of `FRAME_LEN` samples each.
+    pub fn table(&mut self, name: &str, frames: &[Vec<f32>]) -> Result<Table, Error> {
+        let mut built = frames
+            .iter()
+            .map(|f| self.frame(f))
+            .collect::<Result<Vec<_>, _>>()?;
+        // normalise every frame by its full-band peak so morphing keeps loudness steady;
+        // silent frames (e.g. an all-zero cycle in an imported file) are left alone
+        for f in &mut built {
+            let peak = f.levels[0].data.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            if peak > 1e-4 {
+                for l in &mut f.levels {
+                    for x in &mut l.data {
+                        *x /= peak;
+                    }
+                }
+            }
+        }
+        let step = FRAME_LEN / DISPLAY_LEN;
+        let display = built
+            .iter()
+            .map(|f| {
+                (0..DISPLAY_LEN)
+                    .map(|i| f.levels[0].data[i * step])
+                    .collect()
+            })
+            .collect();
+        Ok(Table {
+            name: name.to_string(),
+            frames: built,
+            display,
+            user: false,
+        })
+    }
+
+    pub fn harmonics(&self) -> Vec<usize> {
+        self.harmonics.clone()
+    }
+}
+
 /// Build every factory table. Takes a fraction of a second in release builds.
 pub fn factory_bank() -> Result<Bank, Error> {
-    let mut harmonics = vec![];
-    let mut h = TOP_HARMONIC;
-    while h >= 1 {
-        harmonics.push(h);
-        h /= 2;
-    }
-    let mut ffts: Vec<(usize, FftProcessor)> = vec![];
-    let mut fft_for = |n: usize| -> Result<usize, Error> {
-        if let Some(i) = ffts.iter().position(|(s, _)| *s == n) {
-            return Ok(i);
-        }
-        ffts.push((n, FftProcessor::new(n)?));
-        Ok(ffts.len() - 1)
-    };
-    // Pre-create the processors we need.
-    let full = fft_for(FRAME_LEN)?;
-    let sizes: Vec<usize> = harmonics.iter().map(|h| (h * 4).next_power_of_two().clamp(64, FRAME_LEN)).collect();
-    let size_idx: Vec<usize> = sizes.iter().map(|s| fft_for(*s)).collect::<Result<_, _>>()?;
-
+    let mut b = Builder::new()?;
     let mut tables = vec![];
     for (name, gen) in FACTORY {
-        let mut frames = vec![];
-        let mut display = vec![];
-        for f in 0..FRAMES {
-            let t = f as f32 / (FRAMES - 1) as f32;
-            let mut spec: Vec<Complex32> = (0..FRAME_LEN).map(|i| Complex32::new(gen(t, i as f32 / FRAME_LEN as f32), 0.0)).collect();
-            ffts[full].1.forward(&mut spec)?;
-            spec[0] = Complex32::default(); // remove DC
-            let mut levels = vec![];
-            for (li, &hmax) in harmonics.iter().enumerate() {
-                let n = sizes[li];
-                let mut bins = vec![Complex32::default(); n];
-                for k in 1..=hmax.min(n / 2 - 1) {
-                    // scale keeps amplitude when the inverse length changes
-                    let s = n as f32 / FRAME_LEN as f32;
-                    bins[k] = spec[k] * s;
-                    bins[n - k] = spec[FRAME_LEN - k] * s;
-                }
-                ffts[size_idx[li]].1.inverse(&mut bins)?;
-                levels.push(Level { data: bins.iter().map(|c| c.re).collect(), mask: n - 1 });
-            }
-            // normalise every level by the full-band peak so morphing keeps loudness steady
-            let peak = levels[0].data.iter().fold(1e-6f32, |m, x| m.max(x.abs()));
-            for l in &mut levels {
-                for x in &mut l.data {
-                    *x /= peak;
-                }
-            }
-            let step = FRAME_LEN / DISPLAY_LEN;
-            display.push((0..DISPLAY_LEN).map(|i| levels[0].data[i * step]).collect());
-            frames.push(Frame { levels });
-        }
-        tables.push(Table { name, frames, display });
+        let frames: Vec<Vec<f32>> = (0..FRAMES)
+            .map(|f| {
+                let t = f as f32 / (FRAMES - 1) as f32;
+                (0..FRAME_LEN)
+                    .map(|i| gen(t, i as f32 / FRAME_LEN as f32))
+                    .collect()
+            })
+            .collect();
+        tables.push(Arc::new(b.table(name, &frames)?));
     }
-    Ok(Bank { tables, harmonics })
+    Ok(Bank {
+        tables,
+        harmonics: b.harmonics(),
+        factory: FACTORY.len(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Imported wavetables
+// ---------------------------------------------------------------------------
+
+/// Most frames kept from an imported file (larger files are thinned evenly).
+pub const MAX_IMPORT_FRAMES: usize = 256;
+
+/// Where imported tables are kept; every `.wav` here is loaded at start-up.
+pub fn user_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join(".terranos").join("wavetables")
+}
+
+/// Frame size stored in a Serum-style `clm ` chunk ("<!>2048 ..."), if any.
+fn clm_frame_size(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut i = 12;
+    while i + 8 <= bytes.len() {
+        let id = &bytes[i..i + 4];
+        let len =
+            u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]) as usize;
+        let body = &bytes[i + 8..(i + 8 + len).min(bytes.len())];
+        if id == b"clm " {
+            let text = String::from_utf8_lossy(body);
+            let t = text.trim_start_matches("<!>");
+            let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
+            return digits.parse().ok().filter(|n| (16..=65_536).contains(n));
+        }
+        i += 8 + len + (len & 1);
+    }
+    None
+}
+
+/// Split mono audio into single-cycle frames and resample each to `FRAME_LEN`.
+///
+/// Frame size: a `clm ` chunk if present; otherwise 2048 when the length divides
+/// evenly (the common wavetable layout); otherwise the whole file is one cycle if
+/// it is short (≤ 4096 samples), else it is cut into 2048-sample slices.
+pub fn split_frames(mono: &[f32], frame_hint: Option<usize>) -> Result<Vec<Vec<f32>>, String> {
+    if mono.len() < 16 {
+        return Err("file is too short to be a wavetable".into());
+    }
+    let len = match frame_hint {
+        Some(n) if n <= mono.len() => n,
+        _ if mono.len().is_multiple_of(FRAME_LEN) => FRAME_LEN,
+        _ if mono.len() <= 2 * FRAME_LEN => mono.len(),
+        _ => FRAME_LEN,
+    };
+    let count = mono.len() / len;
+    let picks: Vec<usize> = if count > MAX_IMPORT_FRAMES {
+        (0..MAX_IMPORT_FRAMES)
+            .map(|i| i * (count - 1) / (MAX_IMPORT_FRAMES - 1))
+            .collect()
+    } else {
+        (0..count).collect()
+    };
+    let mut frames: Vec<Vec<f32>> = picks
+        .iter()
+        .map(|&f| {
+            let src = &mono[f * len..(f + 1) * len];
+            (0..FRAME_LEN)
+                .map(|i| {
+                    // cyclic linear resample to FRAME_LEN
+                    let p = i as f32 * len as f32 / FRAME_LEN as f32;
+                    let a = p as usize % len;
+                    let b = (a + 1) % len;
+                    let t = p - p.floor();
+                    src[a] + (src[b] - src[a]) * t
+                })
+                .collect()
+        })
+        .collect();
+    if frames.len() == 1 {
+        // a single cycle: a two-frame table that doesn't move
+        frames.push(frames[0].clone());
+    }
+    Ok(frames)
+}
+
+/// Read a `.wav` file as a wavetable (any channel count, mixed to mono).
+pub fn import_wav(b: &mut Builder, path: &Path) -> Result<Table, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let audio =
+        soniclaw::io::read_wav_with_limit(path, 64 * 1024 * 1024).map_err(|e| e.to_string())?;
+    let ch = audio.channels.max(1) as usize;
+    let mono: Vec<f32> = audio
+        .samples
+        .chunks_exact(ch)
+        .map(|f| f.iter().sum::<f32>() / ch as f32)
+        .collect();
+    let frames = split_frames(&mono, clm_frame_size(&bytes))?;
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Imported".into());
+    let mut t = b.table(&name, &frames).map_err(|e| e.to_string())?;
+    t.user = true;
+    Ok(t)
+}
+
+impl Bank {
+    /// A new bank: these factory tables plus `user` tables (capped at `MAX_USER_TABLES`).
+    pub fn with_user(&self, user: Vec<Arc<Table>>) -> Bank {
+        let mut tables: Vec<Arc<Table>> = self.tables[..self.factory].to_vec();
+        tables.extend(user.into_iter().take(crate::params::MAX_USER_TABLES));
+        Bank {
+            tables,
+            harmonics: self.harmonics.clone(),
+            factory: self.factory,
+        }
+    }
+
+    /// The imported tables in this bank.
+    pub fn user_tables(&self) -> Vec<Arc<Table>> {
+        self.tables[self.factory..].to_vec()
+    }
+
+    pub fn factory_count(&self) -> usize {
+        self.factory
+    }
+
+    /// Index of the table called `name` (case-insensitive).
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.tables
+            .iter()
+            .position(|t| t.name.eq_ignore_ascii_case(name))
+    }
+}
+
+/// Load every `.wav` in `dir` (sorted by name). Errors are returned per file.
+pub fn load_user_tables(dir: &Path) -> (Vec<Arc<Table>>, Vec<String>) {
+    let mut ok = vec![];
+    let mut errors = vec![];
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return (ok, errors);
+    };
+    let mut paths: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
+        .collect();
+    paths.sort();
+    let Ok(mut b) = Builder::new() else {
+        return (ok, errors);
+    };
+    for p in paths.into_iter().take(crate::params::MAX_USER_TABLES) {
+        match import_wav(&mut b, &p) {
+            Ok(t) => ok.push(Arc::new(t)),
+            Err(e) => errors.push(format!("{}: {e}", p.display())),
+        }
+    }
+    (ok, errors)
 }
 
 #[cfg(test)]
@@ -290,9 +547,60 @@ mod tests {
                     assert!(v.is_finite());
                     peak = peak.max(v.abs());
                 }
-                assert!(peak > 0.2 && peak <= 1.01, "table {t} pos {pos} peak {peak}");
+                assert!(
+                    peak > 0.2 && peak <= 1.01,
+                    "table {t} pos {pos} peak {peak}"
+                );
             }
         }
+    }
+
+    #[test]
+    fn imports_split_and_name() {
+        let saw: Vec<f32> = (0..FRAME_LEN * 4)
+            .map(|i| ((i % FRAME_LEN) as f32 / FRAME_LEN as f32) * 2.0 - 1.0)
+            .collect();
+        assert_eq!(split_frames(&saw, None).unwrap().len(), 4);
+        let single: Vec<f32> = (0..600).map(|i| (i as f32 / 600.0 * TAU).sin()).collect();
+        let f = split_frames(&single, None).unwrap();
+        assert_eq!(f.len(), 2);
+        assert!((f[0][FRAME_LEN / 4] - 1.0).abs() < 0.01);
+        let odd: Vec<f32> = vec![0.1; 256 * 10];
+        assert_eq!(split_frames(&odd, Some(256)).unwrap().len(), 10);
+        // write a stereo 3-frame table with a clm chunk and import it
+        let dir = std::env::temp_dir().join("terranos-test-import");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("Saw Steps.wav");
+        let frames = 3;
+        let mut inter = vec![];
+        for i in 0..1024 * frames {
+            let v = ((i % 1024) as f32 / 1024.0) * 2.0 - 1.0;
+            inter.extend_from_slice(&[v * 0.5, v * 0.5]);
+        }
+        soniclaw::io::write_wav(&path, 48_000, 2, &inter).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let clm = b"<!>1024 01000000 wavetable (terranos)";
+        bytes.extend_from_slice(b"clm ");
+        bytes.extend_from_slice(&(clm.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(clm);
+        if clm.len() % 2 == 1 {
+            bytes.push(0);
+        }
+        let riff = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&riff.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(clm_frame_size(&bytes), Some(1024));
+        let mut b = Builder::new().unwrap();
+        let t = import_wav(&mut b, &path).unwrap();
+        assert_eq!(t.name, "Saw Steps");
+        assert_eq!(t.frames.len(), 3);
+        let bank = factory_bank().unwrap().with_user(vec![Arc::new(t)]);
+        assert_eq!(bank.tables.len(), 13);
+        assert_eq!(bank.find("saw steps"), Some(12));
+        let peak = (0..512)
+            .map(|i| bank.read(12, i as f32 / 512.0, 0.5, 0).abs())
+            .fold(0.0, f32::max);
+        assert!(peak > 0.9 && peak < 1.05);
     }
 
     #[test]

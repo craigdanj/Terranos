@@ -1,35 +1,56 @@
-//! Terranos's interface, built with crug on eframe/egui.
+//! Terranos's interface, built with crug on egui.
+//!
+//! The same [`App`] runs in the desktop window (`standalone`) and inside a
+//! plugin host's editor window. What differs — where notes go, audio-device
+//! settings, the clock — is behind the [`Host`] trait.
 
 mod analysis;
 mod controls;
 mod pages;
+#[cfg(feature = "standalone")]
+pub mod standalone;
 
-use crate::audio::Audio;
 use crate::dsp::shared::Shared;
-use crate::params::Params;
+use crate::dsp::TapConsumer;
+use crate::params::{idx, Params};
 use crate::presets::{self, Preset};
-use crate::wavetables::Bank;
+use crate::wavetables::{self, Bank, Builder};
 use analysis::Analysis;
 use crug::prelude::*;
-use eframe::egui::{self, Align, Key, Layout, Vec2};
+use egui::{Align, Key, Layout, Vec2};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub struct Options {
-    pub params: Arc<Params>,
-    pub bank: Arc<Bank>,
-    pub device: Option<usize>,
-    pub midi: Option<usize>,
-    pub no_audio: bool,
-    pub screenshot: Option<String>,
-    pub page: Option<String>,
-    pub preset: Option<String>,
-    pub demo: bool,
+/// What the interface needs from whatever is running the engine.
+pub trait Host {
+    fn note_on(&mut self, note: u8, velocity: u8);
+    fn note_off(&mut self, note: u8);
+    /// −1..=1.
+    fn pitch_bend(&mut self, value: f32);
+    fn panic(&mut self);
+    /// Output samples for the scopes.
+    fn tap(&mut self) -> Option<&mut TapConsumer>;
+    fn sample_rate(&self) -> f64;
+    /// The wavetable bank changed (import/remove): use it for future engines.
+    fn set_bank(&mut self, _bank: Arc<Bank>) {}
+    /// Is there an audio/MIDI settings window?
+    fn has_settings(&self) -> bool {
+        false
+    }
+    /// Draw the settings window's contents; returns a status message to show.
+    fn settings_ui(&mut self, _ui: &mut egui::Ui) -> Option<String> {
+        None
+    }
+    /// Tempo comes from a plugin host.
+    fn host_clock(&self) -> bool {
+        false
+    }
 }
 
 /// Section colours.
 pub mod col {
-    use eframe::egui::Color32;
+    use egui::Color32;
     pub const E1: Color32 = Color32::from_rgb(255, 150, 70);
     pub const E2: Color32 = Color32::from_rgb(70, 205, 210);
     pub const FILTER: Color32 = Color32::from_rgb(170, 120, 255);
@@ -37,9 +58,14 @@ pub mod col {
     pub const AMP: Color32 = Color32::from_rgb(110, 220, 140);
     pub const FX: Color32 = Color32::from_rgb(110, 150, 255);
     pub const MACRO: Color32 = Color32::from_rgb(255, 205, 90);
+    pub const ARP: Color32 = Color32::from_rgb(250, 120, 95);
 }
 
-const PAGES: [&str; 3] = ["SYNTH", "MOD", "FX"];
+const PAGES: [&str; 4] = ["SYNTH", "MOD", "ARP", "FX"];
+
+/// Design size of the interface in points.
+pub const WIDTH: f32 = 1440.0;
+pub const HEIGHT: f32 = 960.0;
 
 /// Computer-keyboard piano: two rows, starting at C.
 const KEYMAP: [(Key, i32); 17] = [
@@ -66,9 +92,9 @@ pub struct App {
     pub params: Arc<Params>,
     pub bank: Arc<Bank>,
     pub shared: Arc<Shared>,
-    pub audio: Audio,
+    pub host: Box<dyn Host>,
     pub analysis: Analysis,
-    pub table_names: Vec<&'static str>,
+    pub table_names: Vec<String>,
     pub page: usize,
     pub mod_tab: usize,
     presets: Vec<Preset>,
@@ -77,92 +103,122 @@ pub struct App {
     show_save: bool,
     show_browser: bool,
     save_name: String,
-    message: String,
-    devices: Vec<String>,
-    midi_ports: Vec<String>,
+    pub message: String,
     keys_down: [bool; KEYMAP.len()],
     octave: i32,
     pub pitch_wheel: f32,
-    screenshot: Option<String>,
-    frame: u64,
-    demo: bool,
+    /// Engine module rectangles, for dropping wavetable files on an engine.
+    pub engine_rects: [egui::Rect; 2],
+    pub frame: u64,
+    pub demo: bool,
     started: Instant,
     pub time: f32,
+    /// Recent TAP presses (seconds since start).
+    taps: Vec<f32>,
 }
 
-pub fn run(o: Options) -> Result<(), Box<dyn std::error::Error>> {
-    let shared = Arc::new(Shared::default());
-    let mut audio = Audio::new(o.params.clone(), o.bank.clone(), shared.clone());
-    audio.start(o.device, !o.no_audio);
-    let mut message = String::new();
-    if o.midi.is_some() {
-        if let Err(e) = audio.connect_midi(o.midi) {
-            message = format!("MIDI: {e}");
-        }
-    }
-    let mut presets = presets::factory();
-    presets.extend(presets::load_dir(&presets::user_dir()));
-    let mut preset = 0;
-    if let Some(name) = &o.preset {
-        if let Some(i) = presets.iter().position(|p| p.name.eq_ignore_ascii_case(name)) {
-            preset = i;
-        }
-    }
-    presets::apply(&o.params, &presets[preset]);
-    let page = match o.page.as_deref() {
-        Some("mod") => 1,
-        Some("fx") => 2,
-        _ => 0,
-    };
-    let app = App {
-        table_names: o.bank.names(),
-        params: o.params,
-        bank: o.bank,
-        shared,
-        audio,
-        analysis: Analysis::default(),
-        page,
-        mod_tab: 0,
-        presets,
-        preset,
-        show_settings: false,
-        show_save: false,
-        show_browser: false,
-        save_name: String::new(),
-        message,
-        devices: Audio::output_devices(),
-        midi_ports: Audio::midi_ports(),
-        keys_down: [false; KEYMAP.len()],
-        octave: 4,
-        pitch_wheel: 0.0,
-        screenshot: o.screenshot,
-        frame: 0,
-        demo: o.demo,
-        started: Instant::now(),
-        time: 0.0,
-    };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1440.0, 960.0]).with_min_inner_size([1280.0, 860.0]).with_title("Terranos"),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Terranos",
-        options,
-        Box::new(|cc| {
-            let theme = Theme::skeuomorphic().with_palette(Palette::graphite());
-            theme.apply_to_egui(&cc.egui_ctx);
-            crug::set_theme(&cc.egui_ctx, theme);
-            Ok(Box::new(app))
-        }),
-    )?;
-    Ok(())
+/// Apply Terranos's crug theme to a context.
+pub fn install_theme(ctx: &egui::Context) {
+    let theme = Theme::skeuomorphic().with_palette(Palette::graphite());
+    theme.apply_to_egui(ctx);
+    crug::set_theme(ctx, theme);
+}
+
+/// Load the factory bank plus every imported table in the user folder.
+pub fn load_bank() -> Result<(Arc<Bank>, Vec<String>), Box<dyn std::error::Error>> {
+    let factory = wavetables::factory_bank()?;
+    let (user, errors) = wavetables::load_user_tables(&wavetables::user_dir());
+    Ok((Arc::new(factory.with_user(user)), errors))
 }
 
 impl App {
+    /// `preset` selects a preset by name; it is only applied when `apply` is set
+    /// (a plugin editor opening must not reset the sound the host restored).
+    pub fn new(
+        params: Arc<Params>,
+        bank: Arc<Bank>,
+        shared: Arc<Shared>,
+        host: Box<dyn Host>,
+        preset: Option<&str>,
+        apply: bool,
+        page: Option<&str>,
+    ) -> Self {
+        let mut presets = presets::factory();
+        presets.extend(presets::load_dir(&presets::user_dir()));
+        let mut index = 0;
+        if let Some(name) = preset {
+            if let Some(i) = presets
+                .iter()
+                .position(|p| p.name.eq_ignore_ascii_case(name))
+            {
+                index = i;
+            }
+        }
+        if apply {
+            presets::apply_with_bank(&params, &bank, &presets[index]);
+        }
+        let page = match page {
+            Some("mod") => 1,
+            Some("arp") => 2,
+            Some("fx") => 3,
+            _ => 0,
+        };
+        Self {
+            table_names: bank.names(),
+            params,
+            bank,
+            shared,
+            host,
+            analysis: Analysis::default(),
+            page,
+            mod_tab: 0,
+            presets,
+            preset: index,
+            show_settings: false,
+            show_save: false,
+            show_browser: false,
+            save_name: String::new(),
+            message: String::new(),
+            keys_down: [false; KEYMAP.len()],
+            octave: 4,
+            pitch_wheel: 0.0,
+            engine_rects: [egui::Rect::NOTHING; 2],
+            frame: 0,
+            demo: false,
+            started: Instant::now(),
+            time: 0.0,
+            taps: vec![],
+        }
+    }
+
+    /// Tap tempo: average the last few intervals.
+    pub fn tap_tempo(&mut self) {
+        let now = self.time;
+        if self.taps.last().is_some_and(|t| now - t > 2.0) {
+            self.taps.clear();
+        }
+        self.taps.push(now);
+        if self.taps.len() > 5 {
+            self.taps.remove(0);
+        }
+        if self.taps.len() >= 2 {
+            let span = self.taps[self.taps.len() - 1] - self.taps[0];
+            let bpm = 60.0 * (self.taps.len() - 1) as f32 / span.max(1e-3);
+            let _ = self.params.bpm.set(bpm.clamp(40.0, 240.0));
+        }
+    }
+
+    /// Name of the selected preset.
+    pub fn preset_name(&self) -> &str {
+        self.presets
+            .get(self.preset)
+            .map_or("", |p| p.name.as_str())
+    }
+
     fn load_preset(&mut self, i: usize) {
         if let Some(p) = self.presets.get(i) {
-            self.audio.panic();
-            presets::apply(&self.params, p);
+            self.host.panic();
+            presets::apply_with_bank(&self.params, &self.bank, p);
             self.preset = i;
             self.message = format!("Loaded {}", p.name);
         }
@@ -172,8 +228,13 @@ impl App {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (down, oct_dn, oct_up): (Vec<bool>, bool, bool) =
-            ctx.input(|i| (KEYMAP.iter().map(|(k, _)| i.key_down(*k)).collect(), i.key_pressed(Key::Z), i.key_pressed(Key::X)));
+        let (down, oct_dn, oct_up): (Vec<bool>, bool, bool) = ctx.input(|i| {
+            (
+                KEYMAP.iter().map(|(k, _)| i.key_down(*k)).collect(),
+                i.key_pressed(Key::Z),
+                i.key_pressed(Key::X),
+            )
+        });
         if oct_dn || oct_up {
             self.all_keys_up();
             self.octave = (self.octave + if oct_up { 1 } else { -1 }).clamp(0, 8);
@@ -182,9 +243,9 @@ impl App {
             if d != self.keys_down[i] {
                 let note = ((self.octave + 1) * 12 + KEYMAP[i].1).clamp(0, 127) as u8;
                 if d {
-                    self.audio.note_on(note, 100);
+                    self.host.note_on(note, 100);
                 } else {
-                    self.audio.note_off(note);
+                    self.host.note_off(note);
                 }
                 self.keys_down[i] = d;
             }
@@ -195,11 +256,156 @@ impl App {
         for i in 0..KEYMAP.len() {
             if self.keys_down[i] {
                 let note = ((self.octave + 1) * 12 + KEYMAP[i].1).clamp(0, 127) as u8;
-                self.audio.note_off(note);
+                self.host.note_off(note);
                 self.keys_down[i] = false;
             }
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Wavetable import
+    // -----------------------------------------------------------------------
+
+    /// Switch everything (audio thread, host, UI) to `bank`, keeping each
+    /// engine on the table it had by name.
+    fn install_bank(&mut self, bank: Bank) {
+        let keep: Vec<String> = (0..2)
+            .map(|e| {
+                self.table_names
+                    .get(idx(&self.params.eng[e].table))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect();
+        let bank = Arc::new(bank);
+        for (e, name) in keep.iter().enumerate() {
+            let i = bank.find(name).unwrap_or(0);
+            let _ = self.params.eng[e].table.set(i as f32);
+        }
+        self.shared.offer_bank(bank.clone());
+        self.host.set_bank(bank.clone());
+        self.table_names = bank.names();
+        self.bank = bank;
+    }
+
+    /// Import `.wav` files into the user folder and select the last one on `engine`.
+    pub fn import_wavetables(&mut self, paths: &[PathBuf], engine: usize) {
+        let dir = wavetables::user_dir();
+        let mut user = self.bank.user_tables();
+        let mut builder = match Builder::new() {
+            Ok(b) => b,
+            Err(e) => {
+                self.message = format!("Import failed: {e:?}");
+                return;
+            }
+        };
+        let mut last = None;
+        let mut errors = vec![];
+        for path in paths {
+            if user.len() >= crate::params::MAX_USER_TABLES {
+                errors.push(format!(
+                    "only {} imported tables fit; remove one first",
+                    crate::params::MAX_USER_TABLES
+                ));
+                break;
+            }
+            match wavetables::import_wav(&mut builder, path) {
+                Ok(table) => {
+                    // keep a copy so it loads next time (and in other projects)
+                    let _ = std::fs::create_dir_all(&dir);
+                    let dest = dir.join(path.file_name().unwrap_or_default());
+                    if dest != *path {
+                        if let Err(e) = std::fs::copy(path, &dest) {
+                            errors.push(format!("couldn't copy to {}: {e}", dir.display()));
+                        }
+                    }
+                    let name = table.name.clone();
+                    user.retain(|t| !t.name.eq_ignore_ascii_case(&name));
+                    user.push(Arc::new(table));
+                    last = Some(name);
+                }
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        if let Some(name) = last {
+            let bank = self.bank.with_user(user);
+            self.install_bank(bank);
+            if let Some(i) = self.bank.find(&name) {
+                let _ = self.params.eng[engine].table.set(i as f32);
+            }
+            self.message = format!("Imported {name} into Engine {}", engine + 1);
+        }
+        if !errors.is_empty() {
+            self.message = format!("Import: {}", errors.join("; "));
+        }
+    }
+
+    /// Remove imported table `index` (and its file in the user folder).
+    pub fn remove_wavetable(&mut self, index: usize) {
+        let Some(t) = self.bank.tables.get(index).cloned() else {
+            return;
+        };
+        if !t.user {
+            return;
+        }
+        let dir = wavetables::user_dir();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.file_stem()
+                    .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(&t.name))
+                {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let user: Vec<_> = self
+            .bank
+            .user_tables()
+            .into_iter()
+            .filter(|u| !Arc::ptr_eq(u, &t))
+            .collect();
+        let bank = self.bank.with_user(user);
+        self.install_bank(bank);
+        self.message = format!("Removed {}", t.name);
+    }
+
+    /// Open a file dialog and import into `engine`.
+    pub fn pick_wavetables(&mut self, engine: usize) {
+        if let Some(files) = rfd::FileDialog::new()
+            .add_filter("Wavetable (WAV)", &["wav", "WAV"])
+            .set_title("Import wavetable")
+            .pick_files()
+        {
+            self.import_wavetables(&files, engine);
+        }
+    }
+
+    fn dropped_files(&mut self, ctx: &egui::Context) {
+        let (files, pos) = ctx.input(|i| {
+            (
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect::<Vec<_>>(),
+                i.pointer.latest_pos(),
+            )
+        });
+        if files.is_empty() {
+            return;
+        }
+        let engine = pos.map_or(0, |p| {
+            if self.engine_rects[1].contains(p) {
+                1
+            } else {
+                0
+            }
+        });
+        self.import_wavetables(&files, engine);
+    }
+
+    // -----------------------------------------------------------------------
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let theme = crug::theme(ui.ctx());
@@ -209,22 +415,54 @@ impl App {
             let font = egui::FontId::proportional(28.0);
             let mut x = ui.cursor().left();
             let y = ui.cursor().center().y + 2.0;
-            for (txt, c) in [("TERRAN", theme.palette.text), ("O", col::E1), ("S", theme.palette.text)] {
-                let r = crug::paint::engraved_text(ui.painter(), egui::pos2(x, y), egui::Align2::LEFT_CENTER, txt, font.clone(), c, true);
+            for (txt, c) in [
+                ("TERRAN", theme.palette.text),
+                ("O", col::E1),
+                ("S", theme.palette.text),
+            ] {
+                let r = crug::paint::engraved_text(
+                    ui.painter(),
+                    egui::pos2(x, y),
+                    egui::Align2::LEFT_CENTER,
+                    txt,
+                    font.clone(),
+                    c,
+                    true,
+                );
                 x = r.right() + 1.0;
             }
-            ui.add_space(x - ui.cursor().left() + 22.0);
+            ui.add_space(x - ui.cursor().left() + 18.0);
             let mut page = self.page;
-            if ui.add(Segmented::new(&mut page, &PAGES).accent(col::E1).segment_width(84.0).height(32.0)).changed() {
+            if ui
+                .add(
+                    Segmented::new(&mut page, &PAGES)
+                        .accent(col::E1)
+                        .segment_width(70.0)
+                        .height(32.0),
+                )
+                .changed()
+            {
                 self.page = page;
             }
-            ui.add_space(26.0);
-            let name = self.presets.get(self.preset).map(|p| format!("{}   ·   {}", p.name, p.category)).unwrap_or_default();
-            match PresetBar::new(&name).width(380.0).show(ui) {
-                Some(PresetAction::Next) => self.load_preset((self.preset + 1) % self.presets.len()),
-                Some(PresetAction::Previous) => self.load_preset((self.preset + self.presets.len() - 1) % self.presets.len()),
+            ui.add_space(18.0);
+            let name = self
+                .presets
+                .get(self.preset)
+                .map(|p| format!("{}   ·   {}", p.name, p.category))
+                .unwrap_or_default();
+            match PresetBar::new(&name).width(340.0).show(ui) {
+                Some(PresetAction::Next) => {
+                    self.load_preset((self.preset + 1) % self.presets.len())
+                }
+                Some(PresetAction::Previous) => {
+                    self.load_preset((self.preset + self.presets.len() - 1) % self.presets.len())
+                }
                 Some(PresetAction::Save) => {
-                    self.save_name = self.presets.get(self.preset).map(|p| p.name.clone()).unwrap_or_default();
+                    self.save_name = self
+                        .presets
+                        .get(self.preset)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_default();
                     self.show_save = true;
                 }
                 Some(PresetAction::Load) | Some(PresetAction::Browse) => self.show_browser = true,
@@ -232,26 +470,62 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                if ui.add(IconButton::new(Icon::Gear).ghost().diameter(30.0).tooltip("Audio & MIDI settings")).clicked() {
-                    self.devices = Audio::output_devices();
-                    self.midi_ports = Audio::midi_ports();
+                if self.host.has_settings()
+                    && ui
+                        .add(
+                            IconButton::new(Icon::Gear)
+                                .ghost()
+                                .diameter(30.0)
+                                .tooltip("Audio & MIDI settings"),
+                        )
+                        .clicked()
+                {
                     self.show_settings = !self.show_settings;
                 }
-                ui.allocate_ui_with_layout(Vec2::new(120.0, 30.0), Layout::top_down(Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.add_space(6.0);
-                    let a = &self.analysis;
-                    ui.add(Meter::new(a.peak[0]).peak(a.hold[0]).horizontal().size(Vec2::new(120.0, 7.0)));
-                    ui.add(Meter::new(a.peak[1]).peak(a.hold[1]).horizontal().size(Vec2::new(120.0, 7.0)));
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(110.0, 30.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.add_space(6.0);
+                        let a = &self.analysis;
+                        ui.add(
+                            Meter::new(a.peak[0])
+                                .peak(a.hold[0])
+                                .horizontal()
+                                .size(Vec2::new(110.0, 7.0)),
+                        );
+                        ui.add(
+                            Meter::new(a.peak[1])
+                                .peak(a.hold[1])
+                                .horizontal()
+                                .size(Vec2::new(110.0, 7.0)),
+                        );
+                    },
+                );
                 let mut v = self.params.volume.get();
-                if ui.add(Knob::new(&mut v, 0.0..=1.0).diameter(30.0).accent(theme.palette.text).default_value(0.8).show_value(false)).changed() {
+                if ui
+                    .add(
+                        Knob::new(&mut v, 0.0..=1.0)
+                            .diameter(30.0)
+                            .accent(theme.palette.text)
+                            .default_value(0.8)
+                            .show_value(false),
+                    )
+                    .changed()
+                {
                     let _ = self.params.volume.set(v);
                 }
                 crug::caption(ui, "VOLUME");
-                ui.add_space(10.0);
+                ui.add_space(6.0);
+                controls::tempo_box(ui, &self.params, &self.shared, self.host.host_clock());
+                ui.add_space(6.0);
                 let voices = self.shared.voices();
-                ui.add(Led::new(if voices > 0 { 1.0 } else { 0.0 }).color(col::AMP).radius(4.0));
+                ui.add(
+                    Led::new(if voices > 0 { 1.0 } else { 0.0 })
+                        .color(col::AMP)
+                        .radius(4.0),
+                );
                 crug::caption(ui, &format!("{voices:>2} / 16"));
             });
         });
@@ -260,75 +534,44 @@ impl App {
     fn windows(&mut self, ctx: &egui::Context) {
         if self.show_settings {
             let mut open = true;
-            egui::Window::new("Audio & MIDI").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
-                ui.label(egui::RichText::new(&self.audio.status).weak());
-                ui.add_space(6.0);
-                let current = self.audio.device.and_then(|i| self.devices.get(i).cloned()).unwrap_or_else(|| "System default".into());
-                let mut pick: Option<Option<usize>> = None;
-                egui::ComboBox::from_label("Output").selected_text(current).width(260.0).show_ui(ui, |ui| {
-                    if ui.selectable_label(self.audio.device.is_none(), "System default").clicked() {
-                        pick = Some(None);
-                    }
-                    for (i, d) in self.devices.iter().enumerate() {
-                        if ui.selectable_label(self.audio.device == Some(i), d).clicked() {
-                            pick = Some(Some(i));
-                        }
-                    }
+            let mut msg = None;
+            egui::Window::new("Audio & MIDI")
+                .open(&mut open)
+                .resizable(false)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    msg = self.host.settings_ui(ui);
                 });
-                if let Some(d) = pick {
-                    self.audio.start(d, true);
-                }
-                let midi_name = self.audio.midi_port.and_then(|i| self.midi_ports.get(i).cloned()).unwrap_or_else(|| "None".into());
-                let mut mpick: Option<Option<usize>> = None;
-                egui::ComboBox::from_label("MIDI input").selected_text(midi_name).width(260.0).show_ui(ui, |ui| {
-                    if ui.selectable_label(self.audio.midi_port.is_none(), "None").clicked() {
-                        mpick = Some(None);
-                    }
-                    for (i, d) in self.midi_ports.iter().enumerate() {
-                        if ui.selectable_label(self.audio.midi_port == Some(i), d).clicked() {
-                            mpick = Some(Some(i));
-                        }
-                    }
-                });
-                if let Some(m) = mpick {
-                    self.message = match self.audio.connect_midi(m) {
-                        Ok(()) => "MIDI connected".into(),
-                        Err(e) => format!("MIDI: {e}"),
-                    };
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Restart audio").clicked() {
-                        self.audio.start(self.audio.device, true);
-                    }
-                    if ui.button("Refresh devices").clicked() {
-                        self.devices = Audio::output_devices();
-                        self.midi_ports = Audio::midi_ports();
-                    }
-                    if ui.button("Panic (all notes off)").clicked() {
-                        self.audio.panic();
-                    }
-                });
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new("Computer keys: A W S E D F T G Y H U J K O L P ;   ·   Z / X = octave").weak());
-            });
+            if let Some(m) = msg {
+                self.message = m;
+            }
             self.show_settings &= open;
         }
         if self.show_save {
             let mut open = true;
             let mut save = false;
-            egui::Window::new("Save preset").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
-                let r = ui.text_edit_singleline(&mut self.save_name);
-                r.request_focus();
-                save = ui.button("Save").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
-                ui.label(egui::RichText::new(presets::user_dir().display().to_string()).weak().small());
-            });
+            egui::Window::new("Save preset")
+                .open(&mut open)
+                .resizable(false)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    let r = ui.text_edit_singleline(&mut self.save_name);
+                    r.request_focus();
+                    save = ui.button("Save").clicked()
+                        || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                    ui.label(
+                        egui::RichText::new(presets::user_dir().display().to_string())
+                            .weak()
+                            .small(),
+                    );
+                });
             if save && !self.save_name.trim().is_empty() {
-                let p = presets::capture(&self.params, self.save_name.trim());
+                let p = presets::capture(&self.params, &self.bank, self.save_name.trim());
                 match presets::save(&presets::user_dir(), &p) {
                     Ok(path) => {
                         self.message = format!("Saved {}", path.display());
-                        self.presets.retain(|x| !(x.category == "User" && x.name == p.name));
+                        self.presets
+                            .retain(|x| !(x.category == "User" && x.name == p.name));
                         self.presets.push(p);
                         self.preset = self.presets.len() - 1;
                     }
@@ -341,23 +584,36 @@ impl App {
         if self.show_browser {
             let mut open = true;
             let mut load = None;
-            egui::Window::new("Presets").open(&mut open).default_width(320.0).collapsible(false).show(ctx, |ui| {
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    let mut cats: Vec<&str> = self.presets.iter().map(|p| p.category.as_str()).collect();
-                    cats.dedup();
-                    cats.sort();
-                    cats.dedup();
-                    for c in cats {
-                        ui.label(egui::RichText::new(c.to_uppercase()).color(col::E1).small());
-                        for (i, p) in self.presets.iter().enumerate().filter(|(_, p)| p.category == c) {
-                            if ui.selectable_label(i == self.preset, &p.name).clicked() {
-                                load = Some(i);
+            egui::Window::new("Presets")
+                .open(&mut open)
+                .default_width(320.0)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(420.0)
+                        .show(ui, |ui| {
+                            let mut cats: Vec<&str> =
+                                self.presets.iter().map(|p| p.category.as_str()).collect();
+                            cats.sort();
+                            cats.dedup();
+                            for c in cats {
+                                ui.label(
+                                    egui::RichText::new(c.to_uppercase()).color(col::E1).small(),
+                                );
+                                for (i, p) in self
+                                    .presets
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, p)| p.category == c)
+                                {
+                                    if ui.selectable_label(i == self.preset, &p.name).clicked() {
+                                        load = Some(i);
+                                    }
+                                }
+                                ui.add_space(6.0);
                             }
-                        }
-                        ui.add_space(6.0);
-                    }
+                        });
                 });
-            });
             if let Some(i) = load {
                 self.load_preset(i);
             }
@@ -369,14 +625,13 @@ impl App {
         // used by --demo / screenshots: hold a chord so modulation and scopes are live
         if self.frame == 2 {
             for n in [57u8, 60, 64, 69] {
-                self.audio.note_on(n, 100);
+                self.host.note_on(n, 100);
             }
         }
     }
-}
 
-impl eframe::App for App {
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// Draw one frame of the whole interface into `root`.
+    pub fn show(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
         self.frame += 1;
         self.time = self.started.elapsed().as_secs_f32();
@@ -384,17 +639,30 @@ impl eframe::App for App {
         if self.demo {
             self.demo_notes();
         }
-        self.analysis.update(self.audio.tap.as_mut(), &self.shared, self.audio.sample_rate, dt);
+        self.shared.collect_garbage();
+        let sr = self.host.sample_rate();
+        self.analysis.update(self.host.tap(), &self.shared, sr, dt);
         self.computer_keys(&ctx);
+        self.dropped_files(&ctx);
         let theme = crug::theme(&ctx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme.palette.background).inner_margin(egui::Margin { left: 22, right: 22, top: 14, bottom: 12 }))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme.palette.background)
+                    .inner_margin(egui::Margin {
+                        left: 22,
+                        right: 22,
+                        top: 14,
+                        bottom: 12,
+                    }),
+            )
             .show(root, |ui| {
                 self.top_bar(ui);
                 ui.add_space(10.0);
                 match self.page {
                     1 => pages::mod_page(self, ui),
-                    2 => pages::fx_page(self, ui),
+                    2 => pages::arp_page(self, ui),
+                    3 => pages::fx_page(self, ui),
                     _ => pages::synth_page(self, ui),
                 }
                 if !self.message.is_empty() {
@@ -405,19 +673,5 @@ impl eframe::App for App {
             });
         self.windows(&ctx);
         ctx.request_repaint();
-        if let Some(path) = &self.screenshot {
-            if self.frame == 45 {
-                let path = path.clone();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
-                    let [w, h] = img.resolution();
-                    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-                    for px in img.pixels() {
-                        out.extend_from_slice(&[px.r(), px.g(), px.b()]);
-                    }
-                    let _ = std::fs::write(&path, out);
-                    std::process::exit(0);
-                })));
-            }
-        }
     }
 }

@@ -6,7 +6,7 @@
 use crate::dsp::shared::Shared;
 use crate::params::*;
 use crug::prelude::*;
-use eframe::egui::{self, Color32, Response, Ui};
+use egui::{self, Color32, Response, Ui};
 
 /// Sources whose output is 0..=1 (the rest are bipolar −1..=1).
 fn unipolar(src: usize) -> bool {
@@ -28,7 +28,18 @@ pub struct PKnob<'a> {
 }
 
 pub fn knob<'a>(p: &'a P, label: &'a str, d: f32, accent: Color32) -> PKnob<'a> {
-    PKnob { p, label, d, accent, log: false, bipolar: false, dest: None, ticks: 0, step: None, fmt: None }
+    PKnob {
+        p,
+        label,
+        d,
+        accent,
+        log: false,
+        bipolar: false,
+        dest: None,
+        ticks: 0,
+        step: None,
+        fmt: None,
+    }
 }
 
 impl<'a> PKnob<'a> {
@@ -63,7 +74,11 @@ impl<'a> PKnob<'a> {
         let (min, max) = (info.min, info.max);
         let mut v = self.p.get();
         let v0 = v;
-        let mut k = Knob::new(&mut v, min..=max).diameter(self.d).label(self.label).accent(self.accent).default_value(info.default);
+        let mut k = Knob::new(&mut v, min..=max)
+            .diameter(self.d)
+            .label(self.label)
+            .accent(self.accent)
+            .default_value(info.default);
         if self.log {
             k = k.logarithmic();
         }
@@ -83,7 +98,11 @@ impl<'a> PKnob<'a> {
         };
         if let Some(d) = self.dest {
             // normalised knob units per unit of the destination's scaled offset
-            let per = if self.log { 1.0 / (max / min).log2() } else { 1.0 / (max - min) };
+            let per = if self.log {
+                1.0 / (max / min).log2()
+            } else {
+                1.0 / (max - min)
+            };
             let (mut lo, mut hi) = (0.0f32, 0.0f32);
             for s in 0..NS {
                 let a = params.amount(s, d).get() * DEST_SCALE[d] * per;
@@ -101,7 +120,11 @@ impl<'a> PKnob<'a> {
             if lo != 0.0 || hi != 0.0 {
                 k = k.modulation(lo, hi);
                 if shared.is_live() {
-                    let base = if self.log { (v0 / min).ln() / (max / min).ln() } else { (v0 - min) / (max - min) };
+                    let base = if self.log {
+                        (v0 / min).ln() / (max / min).ln()
+                    } else {
+                        (v0 - min) / (max - min)
+                    };
                     k = k.mod_live((base + shared.dest(d) * per).clamp(0.0, 1.0));
                 }
             }
@@ -130,7 +153,14 @@ pub fn mod_menu(r: &Response, params: &Params, d: usize, name: &str) {
             let mut a = p.get();
             ui.horizontal(|ui| {
                 ui.add_sized([48.0, 18.0], egui::Label::new(*src));
-                if ui.add(egui::Slider::new(&mut a, -1.0..=1.0).show_value(true).fixed_decimals(2)).changed() {
+                if ui
+                    .add(
+                        egui::Slider::new(&mut a, -1.0..=1.0)
+                            .show_value(true)
+                            .fixed_decimals(2),
+                    )
+                    .changed()
+                {
                     let _ = p.set(a);
                 }
             });
@@ -163,7 +193,12 @@ pub fn fmt_value(x: f32, unit: &str) -> String {
 /// Segmented switch bound to an enum parameter.
 pub fn segmented(ui: &mut Ui, p: &P, options: &[&str], accent: Color32, seg_w: f32) -> Response {
     let mut i = idx(p).min(options.len() - 1);
-    let r = ui.add(Segmented::new(&mut i, options).accent(accent).segment_width(seg_w).height(28.0));
+    let r = ui.add(
+        Segmented::new(&mut i, options)
+            .accent(accent)
+            .segment_width(seg_w)
+            .height(28.0),
+    );
     if r.changed() {
         let _ = p.set(i as f32);
     }
@@ -173,7 +208,11 @@ pub fn segmented(ui: &mut Ui, p: &P, options: &[&str], accent: Color32, seg_w: f
 /// Round power-style toggle bound to a 0/1 parameter.
 pub fn power(ui: &mut Ui, p: &P, accent: Color32) -> Response {
     let mut on = p.get() > 0.5;
-    let r = ui.add(IconButton::toggle(&mut on, Icon::Power).accent(accent).diameter(28.0));
+    let r = ui.add(
+        IconButton::toggle(&mut on, Icon::Power)
+            .accent(accent)
+            .diameter(28.0),
+    );
     if r.changed() {
         let _ = p.set(on as u8 as f32);
     }
@@ -191,9 +230,19 @@ pub fn switch(ui: &mut Ui, p: &P, accent: Color32) -> Response {
 }
 
 /// crug envelope editor bound to four parameters.
-pub fn envelope(ui: &mut Ui, e: &EnvParams, size: eframe::egui::Vec2, accent: Color32) -> Response {
-    let mut adsr = crug::Adsr { attack: e.a.get(), decay: e.d.get(), sustain: e.s.get(), release: e.r.get() };
-    let r = ui.add(EnvelopeEditor::new(&mut adsr).max_time(8.0).size(size).accent(accent));
+pub fn envelope(ui: &mut Ui, e: &EnvParams, size: egui::Vec2, accent: Color32) -> Response {
+    let mut adsr = crug::Adsr {
+        attack: e.a.get(),
+        decay: e.d.get(),
+        sustain: e.s.get(),
+        release: e.r.get(),
+    };
+    let r = ui.add(
+        EnvelopeEditor::new(&mut adsr)
+            .max_time(8.0)
+            .size(size)
+            .accent(accent),
+    );
     if r.changed() {
         let _ = e.a.set(adsr.attack.clamp(0.001, 8.0));
         let _ = e.d.set(adsr.decay.clamp(0.001, 8.0));
@@ -201,4 +250,265 @@ pub fn envelope(ui: &mut Ui, e: &EnvParams, size: eframe::egui::Vec2, accent: Co
         let _ = e.r.set(adsr.release.clamp(0.001, 8.0));
     }
     r
+}
+
+/// Tempo readout in the top bar: editable BPM, or the host's tempo when hosted.
+pub fn tempo_box(ui: &mut Ui, params: &Params, shared: &Shared, host_clock: bool) {
+    if host_clock {
+        let mut t = shared.tempo();
+        ui.add_enabled(
+            false,
+            NumberBox::new(&mut t, 20.0..=999.0)
+                .decimals(1)
+                .unit("BPM")
+                .width(96.0),
+        )
+        .on_disabled_hover_text("Tempo follows the host");
+        crug::caption(ui, "HOST");
+    } else {
+        let mut t = params.bpm.get();
+        let r = ui
+            .add(
+                NumberBox::new(&mut t, 40.0..=240.0)
+                    .decimals(1)
+                    .unit("BPM")
+                    .width(96.0),
+            )
+            .on_hover_text(
+                "Tempo for synced LFOs, delay and the arpeggiator · drag or double-click to type",
+            );
+        if r.changed() {
+            let _ = params.bpm.set(t.clamp(40.0, 240.0));
+        }
+        crug::caption(ui, "TEMPO");
+    }
+}
+
+/// Knob for a tempo-division parameter (see `params::DIVS`).
+pub fn div_knob<'a>(p: &'a P, label: &'a str, d: f32, accent: Color32) -> PKnob<'a> {
+    knob(p, label, d, accent)
+        .step(1.0)
+        .fmt(|v| DIV_NAMES[(v.round().max(0.0) as usize).min(DIV_NAMES.len() - 1)].to_string())
+}
+
+/// Screen showing the virtual-analog engine's waveform for `shape` and `pw`.
+pub fn analog_view(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    shape: f32,
+    pw: f32,
+    live: Option<f32>,
+    accent: Color32,
+) -> Response {
+    let theme = crug::theme(ui.ctx());
+    let pal = &theme.palette;
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 10.0, pal.screen);
+    crug::paint::inner_shadow(p, rect, 10.0, 0.6);
+    let inner = rect.shrink2(egui::vec2(14.0, 22.0));
+    for i in 0..=4 {
+        let x = inner.left() + inner.width() * i as f32 / 4.0;
+        p.line_segment(
+            [egui::pos2(x, inner.top()), egui::pos2(x, inner.bottom())],
+            egui::Stroke::new(1.0, pal.grid),
+        );
+    }
+    p.line_segment(
+        [
+            egui::pos2(inner.left(), inner.center().y),
+            egui::pos2(inner.right(), inner.center().y),
+        ],
+        egui::Stroke::new(1.0, pal.grid),
+    );
+    let curve = |shape: f32| -> Vec<egui::Pos2> {
+        let n = 240;
+        (0..=n)
+            .map(|i| {
+                let t = i as f32 / n as f32;
+                // two cycles, drawn with a gentle band-limit so edges stay crisp but finite
+                let v = crate::dsp::parts::analog((t * 2.0).fract(), 1.0 / 120.0, shape, pw);
+                egui::pos2(
+                    inner.left() + t * inner.width(),
+                    inner.center().y - v * inner.height() * 0.42,
+                )
+            })
+            .collect()
+    };
+    if let Some(l) = live {
+        p.add(egui::Shape::line(
+            curve(l),
+            egui::Stroke::new(1.2, crug::paint::alpha(accent, 0.45)),
+        ));
+    }
+    crug::paint::glow_curve(p, curve(shape), 2.0, accent, 0.5);
+    let label = if shape < 0.5 {
+        format!("TRIANGLE > SAW   {:.0}%", shape * 200.0)
+    } else {
+        format!("SAW > PULSE   {:.0}%", (shape - 0.5) * 200.0)
+    };
+    p.text(
+        rect.left_top() + egui::vec2(12.0, 8.0),
+        egui::Align2::LEFT_TOP,
+        label,
+        egui::FontId::proportional(11.0),
+        pal.text_dim,
+    );
+    p.text(
+        rect.right_top() + egui::vec2(-12.0, 8.0),
+        egui::Align2::RIGHT_TOP,
+        "VIRTUAL ANALOG",
+        egui::FontId::proportional(11.0),
+        accent,
+    );
+    r
+}
+
+/// Sixteen velocity bars (drag to draw). Dimmed bars are rests. Returns true if changed.
+pub fn step_bars(
+    ui: &mut Ui,
+    values: &mut [f32],
+    on: &[bool],
+    playhead: Option<usize>,
+    cell: egui::Vec2,
+    gap: f32,
+    accent: Color32,
+) -> bool {
+    let theme = crug::theme(ui.ctx());
+    let pal = &theme.palette;
+    let n = values.len();
+    let size = egui::vec2(n as f32 * (cell.x + gap) - gap, cell.y);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let col_rect = |i: usize| {
+        egui::Rect::from_min_size(
+            egui::pos2(rect.left() + i as f32 * (cell.x + gap), rect.top()),
+            cell,
+        )
+    };
+    let mut changed = false;
+    if r.dragged() || r.clicked() {
+        if let Some(pos) = r.interact_pointer_pos() {
+            for i in 0..n {
+                let c = col_rect(i);
+                if pos.x >= c.left() - gap * 0.5 && pos.x < c.right() + gap * 0.5 {
+                    let v = ((c.bottom() - pos.y) / c.height()).clamp(0.05, 1.0);
+                    if (values[i] - v).abs() > 1e-4 {
+                        values[i] = v;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    let p = ui.painter();
+    for i in 0..n {
+        let c = col_rect(i);
+        p.rect_filled(c, 4.0, pal.well);
+        let lit = on.get(i).copied().unwrap_or(true);
+        let playing = playhead == Some(i);
+        let h = c.height() * values[i].clamp(0.0, 1.0);
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(c.left() + 2.0, c.bottom() - h),
+            egui::pos2(c.right() - 2.0, c.bottom() - 1.0),
+        );
+        let colour = if !lit {
+            crug::paint::alpha(pal.text_dim, 0.35)
+        } else if playing {
+            crug::paint::mix(accent, Color32::WHITE, 0.35)
+        } else {
+            accent
+        };
+        p.rect_filled(bar, 3.0, colour);
+        if playing {
+            p.rect_stroke(
+                c.expand(1.5),
+                5.0,
+                egui::Stroke::new(1.5, crug::paint::alpha(Color32::WHITE, 0.6)),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+    changed
+}
+
+/// A row of step on/off pads matching `step_bars` geometry. Returns true if changed.
+pub fn step_toggles(
+    ui: &mut Ui,
+    on: &mut [bool],
+    len: usize,
+    playhead: Option<usize>,
+    cell: egui::Vec2,
+    gap: f32,
+    accent: Color32,
+) -> bool {
+    let theme = crug::theme(ui.ctx());
+    let pal = &theme.palette;
+    let n = on.len();
+    let size = egui::vec2(n as f32 * (cell.x + gap) - gap, cell.y);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let col_rect = |i: usize| {
+        egui::Rect::from_min_size(
+            egui::pos2(rect.left() + i as f32 * (cell.x + gap), rect.top()),
+            cell,
+        )
+    };
+    let mut changed = false;
+    if r.clicked() {
+        if let Some(pos) = r.interact_pointer_pos() {
+            if let Some(i) = (0..n).find(|&i| col_rect(i).expand(gap * 0.5).contains(pos)) {
+                on[i] = !on[i];
+                changed = true;
+            }
+        }
+    }
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let p = ui.painter();
+    for i in 0..n {
+        let c = col_rect(i);
+        let inside = i < len;
+        crug::paint::rrect_gradient(
+            p,
+            c,
+            6.0,
+            crug::paint::shade(pal.knob, 0.12),
+            crug::paint::shade(pal.knob, -0.2),
+        );
+        p.rect_stroke(
+            c,
+            6.0,
+            egui::Stroke::new(1.0, pal.shadow),
+            egui::StrokeKind::Inside,
+        );
+        p.text(
+            egui::pos2(c.center().x, c.top() + 10.0),
+            egui::Align2::CENTER_CENTER,
+            format!("{}", i + 1),
+            egui::FontId::proportional(10.0),
+            crug::paint::alpha(pal.text, if inside { 0.75 } else { 0.3 }),
+        );
+        let led = egui::Rect::from_center_size(
+            egui::pos2(c.center().x, c.bottom() - 9.0),
+            egui::vec2(c.width() - 18.0, 5.0),
+        );
+        let lit = on[i] && inside;
+        let colour = if lit {
+            if playhead == Some(i) {
+                crug::paint::mix(accent, Color32::WHITE, 0.5)
+            } else {
+                accent
+            }
+        } else {
+            crug::paint::alpha(pal.text_dim, if inside { 0.25 } else { 0.1 })
+        };
+        if lit {
+            crug::paint::soft_rect(p, led, 3.0, crug::paint::alpha(accent, 0.5), 6.0);
+        }
+        p.rect_filled(led, 3.0, colour);
+    }
+    changed
 }
