@@ -1,7 +1,9 @@
 //! Lock-free audio → UI telemetry. The audio thread stores, the UI loads.
 
 use crate::params::{ND, NS};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use crate::wavetables::Bank;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 pub struct Shared {
@@ -14,6 +16,17 @@ pub struct Shared {
     live: AtomicU32,
     amp: AtomicU32,
     peak: [AtomicU32; 2],
+    /// Tempo in use this block (host clock or the BPM parameter).
+    tempo: AtomicU32,
+    /// Set by a plugin host wrapper: follow the host's tempo instead of `clock.bpm`.
+    pub host_clock: AtomicBool,
+    /// Arp step that last played (−1 = idle), for the step display.
+    arp_step: AtomicI32,
+    /// UI → audio: a new wavetable bank to switch to.
+    /// The audio thread only ever `try_lock`s these, so it can never block.
+    pub bank_in: Mutex<Option<Arc<Bank>>>,
+    /// Audio → UI: the bank that was replaced, dropped on the UI thread.
+    pub bank_out: Mutex<Option<Arc<Bank>>>,
 }
 
 fn st(a: &AtomicU32, v: f32) {
@@ -33,7 +46,13 @@ impl Shared {
         }
     }
 
-    pub fn publish_voices(&self, count: u32, notes: [u64; 2], live_pos: Option<[f32; 2]>, amp: f32) {
+    pub fn publish_voices(
+        &self,
+        count: u32,
+        notes: [u64; 2],
+        live_pos: Option<[f32; 2]>,
+        amp: f32,
+    ) {
         self.voices.store(count, Relaxed);
         self.notes[0].store(notes[0], Relaxed);
         self.notes[1].store(notes[1], Relaxed);
@@ -50,6 +69,46 @@ impl Shared {
             if v > ld(a) {
                 st(a, v);
             }
+        }
+    }
+
+    pub fn set_tempo(&self, bpm: f32) {
+        st(&self.tempo, bpm)
+    }
+    pub fn tempo(&self) -> f32 {
+        let t = ld(&self.tempo);
+        if t > 0.0 {
+            t
+        } else {
+            120.0
+        }
+    }
+    pub fn set_arp_step(&self, s: i32) {
+        self.arp_step.store(s, Relaxed)
+    }
+    pub fn arp_step(&self) -> i32 {
+        self.arp_step.load(Relaxed)
+    }
+
+    /// Queue a new bank for the audio thread (UI side). Returns false if one is still pending.
+    pub fn offer_bank(&self, bank: Arc<Bank>) -> bool {
+        // drop whatever the audio thread handed back first
+        if let Ok(mut out) = self.bank_out.lock() {
+            out.take();
+        }
+        match self.bank_in.lock() {
+            Ok(mut slot) => {
+                *slot = Some(bank);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Release banks the audio thread has finished with (UI side, call regularly).
+    pub fn collect_garbage(&self) {
+        if let Ok(mut out) = self.bank_out.try_lock() {
+            out.take();
         }
     }
 
@@ -87,6 +146,9 @@ impl Shared {
         ld(&self.amp)
     }
     pub fn take_peaks(&self) -> (f32, f32) {
-        (f32::from_bits(self.peak[0].swap(0, Relaxed)), f32::from_bits(self.peak[1].swap(0, Relaxed)))
+        (
+            f32::from_bits(self.peak[0].swap(0, Relaxed)),
+            f32::from_bits(self.peak[1].swap(0, Relaxed)),
+        )
     }
 }

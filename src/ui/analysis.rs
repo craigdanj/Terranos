@@ -27,7 +27,9 @@ impl Default for Analysis {
             ring: vec![[0.0; 2]; HISTORY],
             write: 0,
             fft: FftProcessor::new(FFT).ok(),
-            window: (0..FFT).map(|i| 0.5 - 0.5 * (TAU * i as f32 / FFT as f32).cos()).collect(),
+            window: (0..FFT)
+                .map(|i| 0.5 - 0.5 * (TAU * i as f32 / FFT as f32).cos())
+                .collect(),
             scratch: vec![Complex32::default(); FFT],
             spectrum: vec![0.0; SPECTRUM_BINS],
             peak: [0.0; 2],
@@ -42,7 +44,13 @@ fn db_norm(x: f32) -> f32 {
 }
 
 impl Analysis {
-    pub fn update(&mut self, tap: Option<&mut TapConsumer>, shared: &Shared, sample_rate: f64, dt: f32) {
+    pub fn update(
+        &mut self,
+        tap: Option<&mut TapConsumer>,
+        shared: &Shared,
+        sample_rate: f64,
+        dt: f32,
+    ) {
         if let Some(t) = tap {
             while let Ok(f) = t.pop() {
                 self.ring[self.write] = f;
@@ -79,11 +87,19 @@ impl Analysis {
             let f1 = 20.0 * 1000f32.powf((b + 1) as f32 / SPECTRUM_BINS as f32);
             let k0 = ((f0 / sr * FFT as f32) as usize).clamp(1, FFT / 2 - 1);
             let k1 = ((f1 / sr * FFT as f32) as usize).clamp(k0 + 1, FFT / 2);
-            let m = self.scratch[k0..k1].iter().map(|c| c.norm()).fold(0.0, f32::max) * norm;
+            let m = self.scratch[k0..k1]
+                .iter()
+                .map(|c| c.norm())
+                .fold(0.0, f32::max)
+                * norm;
             // +3 dB/oct tilt so pink-ish material looks flat
             let tilt = (f0 / 1000.0).max(0.02).sqrt();
             let v = db_norm(m * tilt);
-            *out = if v > *out { v } else { *out + (v - *out) * (dt * 8.0).min(1.0) };
+            *out = if v > *out {
+                v
+            } else {
+                *out + (v - *out) * (dt * 8.0).min(1.0)
+            };
         }
     }
 
@@ -101,19 +117,21 @@ impl Analysis {
                 break;
             }
         }
-        (0..n).map(|i| {
-            let f = self.ring[(start + offset + i) % HISTORY];
-            (f[0] + f[1]) * 0.5
-        })
-        .collect()
+        (0..n)
+            .map(|i| {
+                let f = self.ring[(start + offset + i) % HISTORY];
+                (f[0] + f[1]) * 0.5
+            })
+            .collect()
     }
 
     /// Most recent `n` stereo pairs for the vectorscope.
     pub fn pairs(&self, n: usize) -> Vec<(f32, f32)> {
-        (0..n).map(|i| {
-            let f = self.ring[(self.write + HISTORY - n + i) % HISTORY];
-            (f[0] * 1.6, f[1] * 1.6)
-        })
-        .collect()
+        (0..n)
+            .map(|i| {
+                let f = self.ring[(self.write + HISTORY - n + i) % HISTORY];
+                (f[0] * 1.6, f[1] * 1.6)
+            })
+            .collect()
     }
 }

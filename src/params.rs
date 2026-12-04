@@ -8,7 +8,10 @@ use std::sync::Arc;
 pub type P = Arc<Parameter>;
 
 /// Modulation sources, in matrix-row order.
-pub const SOURCES: [&str; 13] = ["ENV 2", "ENV 3", "LFO 1", "LFO 2", "VELO", "KEY", "WHEEL", "AFTER", "RAND", "M1", "M2", "M3", "M4"];
+pub const SOURCES: [&str; 13] = [
+    "ENV 2", "ENV 3", "LFO 1", "LFO 2", "VELO", "KEY", "WHEEL", "AFTER", "RAND", "M1", "M2", "M3",
+    "M4",
+];
 pub const SRC_ENV2: usize = 0;
 pub const SRC_ENV3: usize = 1;
 pub const SRC_LFO1: usize = 2;
@@ -21,7 +24,10 @@ pub const SRC_RAND: usize = 8;
 pub const SRC_MACRO: usize = 9;
 
 /// Modulation destinations, in matrix-column order.
-pub const DESTS: [&str; 14] = ["E1 POS", "E1 PITCH", "E1 LEVEL", "E1 WARP", "E2 POS", "E2 PITCH", "E2 LEVEL", "E2 WARP", "DETUNE", "F1 CUT", "F1 RES", "F2 CUT", "AMP", "PAN"];
+pub const DESTS: [&str; 14] = [
+    "E1 POS", "E1 PITCH", "E1 LEVEL", "E1 WARP", "E2 POS", "E2 PITCH", "E2 LEVEL", "E2 WARP",
+    "DETUNE", "F1 CUT", "F1 RES", "F2 CUT", "AMP", "PAN",
+];
 pub const D_POS: [usize; 2] = [0, 4];
 pub const D_PITCH: [usize; 2] = [1, 5];
 pub const D_LEVEL: [usize; 2] = [2, 6];
@@ -55,10 +61,89 @@ pub const ROUTINGS: [&str; 3] = ["SERIAL", "PARALLEL", "F1 ONLY"];
 pub const LFO_SHAPES: [&str; 6] = ["SIN", "TRI", "SAW", "RMP", "SQR", "S&H"];
 pub const VOICE_MODES: [&str; 3] = ["POLY", "MONO", "LEGATO"];
 
+/// Oscillator engine types.
+pub const ENGINE_TYPES: [&str; 3] = ["WAVE", "ANALOG", "FM"];
+pub const ENG_WAVE: usize = 0;
+pub const ENG_ANALOG: usize = 1;
+pub const ENG_FM: usize = 2;
+/// FM modulator : carrier frequency ratios.
+pub const FM_RATIOS: [f32; 16] = [
+    0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 11.0, 13.0,
+];
+pub const FM_RATIO_NAMES: [&str; 16] = [
+    "1/4", "1/2", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6", "7", "8", "9", "11", "13",
+];
+
+/// Factory tables plus room for imported ones; the table parameter's range is fixed
+/// so presets and automation stay stable when tables are imported.
+pub const MAX_USER_TABLES: usize = 16;
+
+/// Tempo divisions: label and length in beats (quarter notes).
+pub const DIVS: [(&str, f64); 16] = [
+    ("4 BARS", 16.0),
+    ("2 BARS", 8.0),
+    ("1/1", 4.0),
+    ("1/2", 2.0),
+    ("1/2 D", 3.0),
+    ("1/2 T", 4.0 / 3.0),
+    ("1/4", 1.0),
+    ("1/4 D", 1.5),
+    ("1/4 T", 2.0 / 3.0),
+    ("1/8", 0.5),
+    ("1/8 D", 0.75),
+    ("1/8 T", 1.0 / 3.0),
+    ("1/16", 0.25),
+    ("1/16 D", 0.375),
+    ("1/16 T", 1.0 / 6.0),
+    ("1/32", 0.125),
+];
+pub const DIV_NAMES: [&str; 16] = [
+    "4 BARS", "2 BARS", "1/1", "1/2", "1/2 D", "1/2 T", "1/4", "1/4 D", "1/4 T", "1/8", "1/8 D",
+    "1/8 T", "1/16", "1/16 D", "1/16 T", "1/32",
+];
+
+/// Length of division `i` in seconds at `bpm`.
+pub fn div_seconds(i: usize, bpm: f32) -> f32 {
+    (DIVS[i.min(DIVS.len() - 1)].1 * 60.0 / bpm.max(1.0) as f64) as f32
+}
+
+pub const ARP_MODES: [&str; 6] = ["UP", "DOWN", "UP/DN", "RAND", "ORDER", "CHORD"];
+pub const ARP_STEPS: usize = 16;
+
+pub struct StepParams {
+    pub on: P,
+    pub vel: P,
+    pub trans: P,
+}
+
+pub struct ArpParams {
+    pub on: P,
+    pub mode: P,
+    pub rate: P,
+    pub octaves: P,
+    pub gate: P,
+    pub swing: P,
+    pub latch: P,
+    pub length: P,
+    pub steps: Vec<StepParams>,
+}
+
 pub const FX_NAMES: [&str; 5] = ["DRIVE", "CHORUS", "PHASER", "DELAY", "REVERB"];
-pub const FX_KINDS: [EffectKind; 5] = [EffectKind::Drive, EffectKind::Chorus, EffectKind::Phaser, EffectKind::Delay, EffectKind::FdnReverb];
+pub const FX_KINDS: [EffectKind; 5] = [
+    EffectKind::Drive,
+    EffectKind::Chorus,
+    EffectKind::Phaser,
+    EffectKind::Delay,
+    EffectKind::FdnReverb,
+];
 pub const FX_DELAY: usize = 3;
-pub const FX_PREFIX: [&str; 5] = ["fx.drive", "fx.chorus", "fx.phaser", "fx.delay", "fx.reverb"];
+pub const FX_PREFIX: [&str; 5] = [
+    "fx.drive",
+    "fx.chorus",
+    "fx.phaser",
+    "fx.delay",
+    "fx.reverb",
+];
 
 pub struct EngineParams {
     pub on: P,
@@ -73,6 +158,10 @@ pub struct EngineParams {
     pub spread: P,
     pub warp_mode: P,
     pub warp: P,
+    /// WAVE / ANALOG / FM.
+    pub kind: P,
+    /// FM ratio index into `FM_RATIOS`.
+    pub ratio: P,
 }
 
 pub struct FilterParams {
@@ -94,6 +183,8 @@ pub struct LfoParams {
     pub shape: P,
     pub rate: P,
     pub retrig: P,
+    pub sync: P,
+    pub div: P,
 }
 
 pub struct Params {
@@ -116,52 +207,91 @@ pub struct Params {
     pub fx_on: [P; 5],
     /// Parameters owned by Soniclaw's `AutomatedEffect`s, one list per FX slot.
     pub fx: [Vec<P>; 5],
+    /// Tempo used when no host clock is present.
+    pub bpm: P,
+    pub delay_sync: P,
+    pub delay_div: P,
+    pub arp: ArpParams,
     /// Every parameter, for presets.
     pub all: Vec<P>,
 }
 
-fn p(all: &mut Vec<P>, id: &str, name: &str, min: f32, max: f32, default: f32, unit: &str) -> Result<P, Error> {
-    let p = Arc::new(Parameter::new(ParameterInfo { id, name, min, max, default, unit })?);
+fn p(
+    all: &mut Vec<P>,
+    id: &str,
+    name: &str,
+    min: f32,
+    max: f32,
+    default: f32,
+    unit: &str,
+) -> Result<P, Error> {
+    let p = Arc::new(Parameter::new(ParameterInfo {
+        id,
+        name,
+        min,
+        max,
+        default,
+        unit,
+    })?);
     all.push(p.clone());
     Ok(p)
 }
 
 impl Params {
-    pub fn new(table_count: usize) -> Result<Self, Error> {
+    pub fn new(factory_tables: usize) -> Result<Self, Error> {
+        let table_count = factory_tables + MAX_USER_TABLES;
         let mut all = vec![];
         let a = &mut all;
-        let engine = |a: &mut Vec<P>, i: usize, table: f32, on: f32| -> Result<EngineParams, Error> {
-            let k = |s: &str| format!("eng{}.{s}", i + 1);
-            Ok(EngineParams {
-                on: p(a, &k("on"), "On", 0.0, 1.0, on, "")?,
-                table: p(a, &k("table"), "Table", 0.0, (table_count - 1) as f32, table, "")?,
-                pos: p(a, &k("pos"), "Position", 0.0, 1.0, 0.0, "")?,
-                coarse: p(a, &k("coarse"), "Coarse", -24.0, 24.0, 0.0, "st")?,
-                fine: p(a, &k("fine"), "Fine", -100.0, 100.0, 0.0, "ct")?,
-                level: p(a, &k("level"), "Level", 0.0, 1.0, 0.8, "")?,
-                pan: p(a, &k("pan"), "Pan", -1.0, 1.0, 0.0, "")?,
-                unison: p(a, &k("unison"), "Unison", 1.0, 7.0, 1.0, "")?,
-                detune: p(a, &k("detune"), "Detune", 0.0, 1.0, 0.2, "")?,
-                spread: p(a, &k("spread"), "Spread", 0.0, 1.0, 0.6, "")?,
-                warp_mode: p(a, &k("warp_mode"), "Warp mode", 0.0, 3.0, 0.0, "")?,
-                warp: p(a, &k("warp"), "Warp", 0.0, 1.0, 0.0, "")?,
-            })
-        };
+        let engine =
+            |a: &mut Vec<P>, i: usize, table: f32, on: f32| -> Result<EngineParams, Error> {
+                let k = |s: &str| format!("eng{}.{s}", i + 1);
+                Ok(EngineParams {
+                    on: p(a, &k("on"), "On", 0.0, 1.0, on, "")?,
+                    table: p(
+                        a,
+                        &k("table"),
+                        "Table",
+                        0.0,
+                        (table_count - 1) as f32,
+                        table,
+                        "",
+                    )?,
+                    pos: p(a, &k("pos"), "Position", 0.0, 1.0, 0.0, "")?,
+                    coarse: p(a, &k("coarse"), "Coarse", -24.0, 24.0, 0.0, "st")?,
+                    fine: p(a, &k("fine"), "Fine", -100.0, 100.0, 0.0, "ct")?,
+                    level: p(a, &k("level"), "Level", 0.0, 1.0, 0.8, "")?,
+                    pan: p(a, &k("pan"), "Pan", -1.0, 1.0, 0.0, "")?,
+                    unison: p(a, &k("unison"), "Unison", 1.0, 7.0, 1.0, "")?,
+                    detune: p(a, &k("detune"), "Detune", 0.0, 1.0, 0.2, "")?,
+                    spread: p(a, &k("spread"), "Spread", 0.0, 1.0, 0.6, "")?,
+                    warp_mode: p(a, &k("warp_mode"), "Warp mode", 0.0, 3.0, 0.0, "")?,
+                    warp: p(a, &k("warp"), "Warp", 0.0, 1.0, 0.0, "")?,
+                    kind: p(a, &k("type"), "Engine type", 0.0, 2.0, 0.0, "")?,
+                    ratio: p(a, &k("fm_ratio"), "FM ratio", 0.0, 15.0, 2.0, "")?,
+                })
+            };
         let eng = [engine(a, 0, 0.0, 1.0)?, engine(a, 1, 1.0, 0.0)?];
         let noise = p(a, "noise.level", "Noise", 0.0, 1.0, 0.0, "")?;
-        let filter = |a: &mut Vec<P>, i: usize, kind: f32, cutoff: f32| -> Result<FilterParams, Error> {
-            let k = |s: &str| format!("f{}.{s}", i + 1);
-            Ok(FilterParams {
-                kind: p(a, &k("type"), "Type", 0.0, 4.0, kind, "")?,
-                cutoff: p(a, &k("cutoff"), "Cutoff", 20.0, 20_000.0, cutoff, "Hz")?,
-                res: p(a, &k("res"), "Resonance", 0.0, 1.0, 0.2, "")?,
-                drive: p(a, &k("drive"), "Drive", 0.0, 1.0, 0.0, "")?,
-                key: p(a, &k("key"), "Key track", 0.0, 1.0, 0.0, "")?,
-            })
-        };
+        let filter =
+            |a: &mut Vec<P>, i: usize, kind: f32, cutoff: f32| -> Result<FilterParams, Error> {
+                let k = |s: &str| format!("f{}.{s}", i + 1);
+                Ok(FilterParams {
+                    kind: p(a, &k("type"), "Type", 0.0, 4.0, kind, "")?,
+                    cutoff: p(a, &k("cutoff"), "Cutoff", 20.0, 20_000.0, cutoff, "Hz")?,
+                    res: p(a, &k("res"), "Resonance", 0.0, 1.0, 0.2, "")?,
+                    drive: p(a, &k("drive"), "Drive", 0.0, 1.0, 0.0, "")?,
+                    key: p(a, &k("key"), "Key track", 0.0, 1.0, 0.0, "")?,
+                })
+            };
         let filt = [filter(a, 0, 0.0, 2400.0)?, filter(a, 1, 3.0, 40.0)?];
         let routing = p(a, "filter.routing", "Routing", 0.0, 2.0, 2.0, "")?;
-        let env = |a: &mut Vec<P>, pre: &str, at: f32, d: f32, s: f32, r: f32| -> Result<EnvParams, Error> {
+        let env = |a: &mut Vec<P>,
+                   pre: &str,
+                   at: f32,
+                   d: f32,
+                   s: f32,
+                   r: f32|
+         -> Result<EnvParams, Error> {
             Ok(EnvParams {
                 a: p(a, &format!("{pre}.a"), "Attack", 0.001, 8.0, at, "s")?,
                 d: p(a, &format!("{pre}.d"), "Decay", 0.001, 8.0, d, "s")?,
@@ -171,12 +301,57 @@ impl Params {
         };
         let amp = env(a, "amp", 0.005, 0.4, 0.8, 0.35)?;
         let velocity = p(a, "amp.velocity", "Velocity", 0.0, 1.0, 0.5, "")?;
-        let envs = [env(a, "env2", 0.01, 0.6, 0.2, 0.5)?, env(a, "env3", 0.8, 1.5, 0.5, 1.2)?];
+        let envs = [
+            env(a, "env2", 0.01, 0.6, 0.2, 0.5)?,
+            env(a, "env3", 0.8, 1.5, 0.5, 1.2)?,
+        ];
         let lfo = |a: &mut Vec<P>, i: usize, shape: f32, rate: f32| -> Result<LfoParams, Error> {
             Ok(LfoParams {
-                shape: p(a, &format!("lfo{}.shape", i + 1), "Shape", 0.0, 5.0, shape, "")?,
-                rate: p(a, &format!("lfo{}.rate", i + 1), "Rate", 0.02, 20.0, rate, "Hz")?,
-                retrig: p(a, &format!("lfo{}.retrig", i + 1), "Retrigger", 0.0, 1.0, 1.0, "")?,
+                shape: p(
+                    a,
+                    &format!("lfo{}.shape", i + 1),
+                    "Shape",
+                    0.0,
+                    5.0,
+                    shape,
+                    "",
+                )?,
+                rate: p(
+                    a,
+                    &format!("lfo{}.rate", i + 1),
+                    "Rate",
+                    0.02,
+                    20.0,
+                    rate,
+                    "Hz",
+                )?,
+                retrig: p(
+                    a,
+                    &format!("lfo{}.retrig", i + 1),
+                    "Retrigger",
+                    0.0,
+                    1.0,
+                    1.0,
+                    "",
+                )?,
+                sync: p(
+                    a,
+                    &format!("lfo{}.sync", i + 1),
+                    "Tempo sync",
+                    0.0,
+                    1.0,
+                    0.0,
+                    "",
+                )?,
+                div: p(
+                    a,
+                    &format!("lfo{}.div", i + 1),
+                    "Sync rate",
+                    0.0,
+                    15.0,
+                    6.0,
+                    "",
+                )?,
             })
         };
         let lfos = [lfo(a, 0, 0.0, 0.8)?, lfo(a, 1, 1.0, 5.0)?];
@@ -221,7 +396,84 @@ impl Params {
             *slot = e.parameters().to_vec();
             a.extend(slot.iter().cloned());
         }
-        Ok(Self { eng, noise, filt, routing, amp, velocity, env: envs, lfo: lfos, macros, matrix, mode, glide, bend, volume, wheel, fx_on, fx, all })
+        let bpm = p(a, "clock.bpm", "Tempo", 40.0, 240.0, 120.0, "bpm")?;
+        let delay_sync = p(a, "fx.delay.sync", "Delay sync", 0.0, 1.0, 0.0, "")?;
+        let delay_div = p(a, "fx.delay.div", "Delay division", 0.0, 15.0, 10.0, "")?;
+        let arp = ArpParams {
+            on: p(a, "arp.on", "Arp", 0.0, 1.0, 0.0, "")?,
+            mode: p(a, "arp.mode", "Arp mode", 0.0, 5.0, 0.0, "")?,
+            rate: p(a, "arp.rate", "Arp rate", 0.0, 15.0, 12.0, "")?,
+            octaves: p(a, "arp.octaves", "Arp octaves", 1.0, 4.0, 1.0, "")?,
+            gate: p(a, "arp.gate", "Arp gate", 0.05, 1.0, 0.6, "")?,
+            swing: p(a, "arp.swing", "Arp swing", 0.0, 1.0, 0.0, "")?,
+            latch: p(a, "arp.latch", "Arp latch", 0.0, 1.0, 0.0, "")?,
+            length: p(
+                a,
+                "arp.length",
+                "Arp steps",
+                1.0,
+                ARP_STEPS as f32,
+                ARP_STEPS as f32,
+                "",
+            )?,
+            steps: (0..ARP_STEPS)
+                .map(|i| {
+                    Ok(StepParams {
+                        on: p(
+                            a,
+                            &format!("arp.step{}.on", i + 1),
+                            "Step on",
+                            0.0,
+                            1.0,
+                            1.0,
+                            "",
+                        )?,
+                        vel: p(
+                            a,
+                            &format!("arp.step{}.vel", i + 1),
+                            "Step velocity",
+                            0.0,
+                            1.0,
+                            1.0,
+                            "",
+                        )?,
+                        trans: p(
+                            a,
+                            &format!("arp.step{}.trans", i + 1),
+                            "Step transpose",
+                            -12.0,
+                            12.0,
+                            0.0,
+                            "st",
+                        )?,
+                    })
+                })
+                .collect::<Result<_, Error>>()?,
+        };
+        Ok(Self {
+            eng,
+            noise,
+            filt,
+            routing,
+            amp,
+            velocity,
+            env: envs,
+            lfo: lfos,
+            macros,
+            matrix,
+            mode,
+            glide,
+            bend,
+            volume,
+            wheel,
+            fx_on,
+            fx,
+            bpm,
+            delay_sync,
+            delay_div,
+            arp,
+            all,
+        })
     }
 
     pub fn amount(&self, src: usize, dst: usize) -> &P {
@@ -264,7 +516,13 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n);
-        for (slot, keys) in [(0, &["drive", "mix"][..]), (1, &["rate_hz", "mix"]), (2, &["rate_hz", "feedback", "mix"]), (3, &["time_ms", "feedback", "mix", "tone", "spread"]), (4, &["rt60", "mix"])] {
+        for (slot, keys) in [
+            (0, &["drive", "mix"][..]),
+            (1, &["rate_hz", "mix"]),
+            (2, &["rate_hz", "feedback", "mix"]),
+            (3, &["time_ms", "feedback", "mix", "tone", "spread"]),
+            (4, &["rt60", "mix"]),
+        ] {
             for k in keys {
                 assert!(p.fx_param(slot, k).is_some(), "missing fx {slot} {k}");
             }

@@ -3,9 +3,14 @@
 //! (Terranos ships its own delay: Soniclaw's `AutomatedEffect` delay can index one
 //! past its buffer when the read position rounds up to the buffer length.)
 
-use crate::params::P;
+use super::shared::Shared;
+use crate::params::{div_seconds, P};
 use soniclaw::core::{AudioBuffer, AudioProcessor, Error, ProcessContext, ProcessSpec};
 use std::f32::consts::TAU;
+use std::sync::Arc;
+
+/// Longest delay (synced divisions at slow tempos are capped here).
+pub const MAX_SECONDS: f32 = 4.0;
 
 pub struct PingPong {
     pub time: P,
@@ -13,6 +18,10 @@ pub struct PingPong {
     pub mix: P,
     pub tone: P,
     pub spread: P,
+    /// Tempo sync on/off and division (see `params::DIVS`).
+    pub sync: P,
+    pub div: P,
+    shared: Arc<Shared>,
     buf: Vec<[f32; 2]>,
     cursor: usize,
     sr: f32,
@@ -21,8 +30,41 @@ pub struct PingPong {
 }
 
 impl PingPong {
-    pub fn new(time: P, feedback: P, mix: P, tone: P, spread: P) -> Self {
-        Self { time, feedback, mix, tone, spread, buf: vec![], cursor: 0, sr: 48_000.0, time_s: 0.0, damp: [0.0; 2] }
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        time: P,
+        feedback: P,
+        mix: P,
+        tone: P,
+        spread: P,
+        sync: P,
+        div: P,
+        shared: Arc<Shared>,
+    ) -> Self {
+        Self {
+            time,
+            feedback,
+            mix,
+            tone,
+            spread,
+            sync,
+            div,
+            shared,
+            buf: vec![],
+            cursor: 0,
+            sr: 48_000.0,
+            time_s: 0.0,
+            damp: [0.0; 2],
+        }
+    }
+
+    /// Delay time in seconds: the TIME knob, or the synced division.
+    pub fn seconds(&self) -> f32 {
+        if self.sync.get() > 0.5 {
+            div_seconds(self.div.get().round() as usize, self.shared.tempo()).min(MAX_SECONDS)
+        } else {
+            self.time.get() * 0.001
+        }
     }
 
     #[inline]
@@ -43,8 +85,8 @@ impl PingPong {
 impl AudioProcessor for PingPong {
     fn prepare(&mut self, spec: ProcessSpec) -> Result<(), Error> {
         self.sr = spec.sample_rate as f32;
-        self.buf = vec![[0.0; 2]; (self.sr * 2.1) as usize + 4];
-        self.time_s = self.time.get() * 0.001 * self.sr;
+        self.buf = vec![[0.0; 2]; (self.sr * (MAX_SECONDS + 0.1)) as usize + 4];
+        self.time_s = self.seconds() * self.sr;
         self.reset();
         Ok(())
     }
@@ -58,7 +100,7 @@ impl AudioProcessor for PingPong {
             return;
         }
         let ch = buffer.channels();
-        let target = (self.time.get() * 0.001 * self.sr).clamp(1.0, self.buf.len() as f32 - 4.0);
+        let target = (self.seconds() * self.sr).clamp(1.0, self.buf.len() as f32 - 4.0);
         let fb = self.feedback.get().clamp(0.0, 0.95);
         let mix = self.mix.get().clamp(0.0, 1.0);
         let cut = 800.0 * 20f32.powf(self.tone.get().clamp(0.0, 1.0));
@@ -76,9 +118,19 @@ impl AudioProcessor for PingPong {
             let fr = inr * (1.0 - spread) + wet[0] * fb;
             self.damp[0] = (1.0 - pole) * fl + pole * self.damp[0];
             self.damp[1] = (1.0 - pole) * fr + pole * self.damp[1];
-            let clean = |x: f32| if x.is_finite() { x.clamp(-4.0, 4.0) } else { 0.0 };
+            let clean = |x: f32| {
+                if x.is_finite() {
+                    x.clamp(-4.0, 4.0)
+                } else {
+                    0.0
+                }
+            };
             self.buf[self.cursor] = [clean(self.damp[0]), clean(self.damp[1])];
-            self.cursor = if self.cursor + 1 == len { 0 } else { self.cursor + 1 };
+            self.cursor = if self.cursor + 1 == len {
+                0
+            } else {
+                self.cursor + 1
+            };
             f[0] = inl * (1.0 - mix * 0.5) + wet[0] * mix;
             if ch > 1 {
                 f[1] = inr * (1.0 - mix * 0.5) + wet[1] * mix;
