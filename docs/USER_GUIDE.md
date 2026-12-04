@@ -1,0 +1,1032 @@
+# Terranos User Guide
+
+Terranos is a polyphonic synthesizer. Two oscillator engines (wavetable,
+virtual-analog or FM) feed two filters and an amplifier. Envelopes, LFOs,
+macros and a modulation matrix animate almost every control. An arpeggiator
+with a step pattern plays chords for you, and an effects chain finishes the
+sound. LFOs, the delay and the arpeggiator can follow the tempo.
+
+Terranos runs as a desktop app or as a **CLAP plugin** inside a DAW, with the
+same interface in both.
+
+---
+
+## Contents
+
+1. [Getting started](#1-getting-started)
+2. [How sound flows through Terranos](#2-how-sound-flows-through-terranos)
+3. [Working with controls](#3-working-with-controls)
+4. [The top bar](#4-the-top-bar)
+5. [SYNTH page](#5-synth-page)
+   - [Engines 1 and 2](#51-engines-1-and-2)
+   - [Importing wavetables](#52-importing-wavetables)
+   - [Filters](#53-filters)
+   - [Amp](#54-amp)
+   - [Modulators](#55-modulators)
+   - [Macros](#56-macros)
+   - [Voice](#57-voice)
+   - [Keyboard, wheels and output scope](#58-keyboard-wheels-and-output-scope)
+6. [Modulation in depth](#6-modulation-in-depth)
+7. [MOD page](#7-mod-page)
+8. [ARP page](#8-arp-page)
+9. [FX page](#9-fx-page)
+10. [Tempo and sync](#10-tempo-and-sync)
+11. [Presets](#11-presets)
+12. [Playing Terranos](#12-playing-terranos)
+13. [Audio and MIDI settings](#13-audio-and-midi-settings)
+14. [Using Terranos as a plugin](#14-using-terranos-as-a-plugin)
+15. [Sound design walkthroughs](#15-sound-design-walkthroughs)
+16. [Command-line options](#16-command-line-options)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Reference tables](#18-reference-tables)
+
+---
+
+## 1. Getting started
+
+### Requirements
+
+* Rust 1.100 or newer (Soniclaw's minimum). With an older toolchain, add
+  `--ignore-rust-version` to the cargo commands below.
+* The `Soniclaw` and `crug` folders next to the `Terranos` folder:
+
+```
+projects/
+├── Soniclaw/
+├── crug/
+└── Terranos/
+    ├── src/        the engine, interface and desktop app
+    └── plugin/     the CLAP plugin
+```
+
+### Launch the desktop app
+
+```bash
+cd Terranos
+cargo run --release
+```
+
+Always use `--release`: an unoptimised build can't keep up with real-time
+audio. The first build takes a few minutes.
+
+Terranos opens on the **SYNTH** page with the **Init** preset, playing
+through your system's default audio output. To hear something straight away:
+
+1. click a few keys on the on-screen keyboard at the bottom of the window, or
+2. press **A S D F G H J K** on your computer keyboard (white keys from C4), or
+3. play a connected MIDI keyboard (see [Audio and MIDI settings](#13-audio-and-midi-settings)).
+
+Use the **‹ ›** arrows next to the preset name to step through the factory
+sounds. Try **Arp Sequence**: hold a chord and the arpeggiator plays it.
+
+To use Terranos in a DAW instead, see [Using Terranos as a plugin](#14-using-terranos-as-a-plugin).
+
+> **Preview mode.** If Terranos can't open an audio output, it says so in the
+> settings window and runs in *preview mode*. Everything works, including
+> the meters, scopes and live modulation, but no sound reaches your speakers.
+> Pick a working output in the settings window to fix it.
+
+---
+
+## 2. How sound flows through Terranos
+
+```
+ keys / MIDI ─► ARPEGGIATOR (optional) ─► voices
+                                            │
+ ENGINE 1 ─┐                                ▼   one chain per voice, up to 16 voices
+ ENGINE 2 ─┼─► FILTER 1 ─► FILTER 2 ─► AMP ─► PAN ─┐
+ NOISE    ─┘   (serial, parallel or F1 only)       │
+                                                   ▼
+                 DRIVE ─► CHORUS ─► PHASER ─► DELAY ─► REVERB ─► VOLUME ─► output
+```
+
+* Every note gets its own **voice**: its own oscillators, filters and
+  envelopes. Terranos plays up to 16 voices at once.
+* When the **arpeggiator** is on, the keys you hold go to it, and it plays
+  the notes in time.
+* **Modulators** (envelopes, LFOs, velocity, mod wheel, macros…) change voice
+  settings while a note plays. They're connected through the **modulation
+  matrix**.
+* The **effects** process the mix of all voices.
+
+---
+
+## 3. Working with controls
+
+### Knobs
+
+| Action | Result |
+|---|---|
+| Drag up / down | Change the value |
+| **Shift** + drag | Fine adjustment (10× finer) |
+| Mouse wheel | Change the value |
+| **Double-click** or **⌘/Ctrl-click** | Reset to the default |
+| Click, then **arrow keys** | Step the value (Shift for fine steps) |
+| Turn it | The value appears in place of the label while you turn |
+| **Right-click** a knob that can be modulated | Open the modulation menu ([section 6](#6-modulation-in-depth)) |
+
+Knobs that can be modulated show a **coloured ring** around the cap when
+something modulates them. The ring spans the range the modulation can
+reach. While notes play, a **dot** rides the ring at the live position.
+
+### Number boxes
+
+The **TEMPO** box in the top bar and the **TRANSPOSE** boxes on the ARP page
+are number boxes: drag right or up to increase, left or down to decrease
+(Shift for fine steps), or **double-click** to type a value and press Enter.
+
+### Segmented switches
+
+Rows of words such as `LP24 | LP12 | BP | HP | NOTCH`. Click a word to select
+it, or click the switch and use the arrow keys.
+
+### Displays you can drag
+
+| Display | How to use it |
+|---|---|
+| **Wavetable view** | Drag up/down or scroll to change the position. Right-click to modulate the position |
+| **Filter response** | Drag a node left/right to set its filter's cutoff. Scroll over a node to change resonance |
+| **Envelope editors** | Drag the points ([section 5.4](#54-amp)) |
+| **Modulation matrix** | Drag a cell up/down ([section 7](#7-mod-page)) |
+| **Table and ratio selectors** | Click the left or right half to step through the list |
+| **Arp velocity bars** | Drag across the bars to draw velocities ([section 8](#8-arp-page)) |
+
+---
+
+## 4. The top bar
+
+![Top bar](guide/top-bar.png)
+
+| Element | Function |
+|---|---|
+| **TERRANOS** | Wordmark |
+| **SYNTH · MOD · ARP · FX** | Switches between the four pages |
+| **Preset bar** | Current preset name and category. See [Presets](#11-presets) |
+| **‹ ›** next to the preset bar | Previous / next preset |
+| **Voice count** (`4 / 16`) and LED | Voices currently sounding |
+| **TEMPO** | Beats per minute for synced LFOs, the delay and the arpeggiator. In a plugin it shows the host's tempo, labelled **HOST** |
+| **VOLUME** | Master output volume |
+| **Meters** | Left and right output levels with peak hold |
+| **⚙ Gear** | Audio and MIDI settings (in the plugin: interface size and panic) |
+
+Status messages, such as "Loaded Prism Pad" or "Imported …", appear in small
+text at the bottom-left of the window.
+
+---
+
+## 5. SYNTH page
+
+![Synth page](synth.png)
+
+### 5.1 Engines 1 and 2
+
+![Engine](guide/engine.png)
+
+Each engine is an oscillator with three possible types, chosen with the
+**WAVE · ANALOG · FM** switch in its header.
+
+* **WAVE** plays a **wavetable**: a stack of single-cycle waveforms called
+  **frames**. The **POSITION** control scans through the stack, morphing
+  from one frame to the next. That movement is what gives wavetable sounds
+  their life.
+* **ANALOG** is a classic virtual-analog oscillator whose **SHAPE** morphs
+  from triangle to saw to pulse.
+* **FM** reads the wavetable like WAVE, but its phase is bent by a hidden
+  sine-wave *modulator*. This is frequency modulation, which makes bells,
+  electric pianos, metallic tones and growls.
+
+![Analog and FM engines](guide/engine-types.png)
+
+**Controls in every mode**
+
+| Control | Range | What it does |
+|---|---|---|
+| **⏻ Power** (header) | on/off | Turns the engine on. Engine 2 is off in the Init preset |
+| **COARSE** | ±24 semitones | Pitch in semitone steps. +12 is one octave up |
+| **FINE** | ±100 cents | Fine tuning; small offsets between engines thicken the sound |
+| **LEVEL** | 0–100 % | Engine volume |
+| **PAN** | left – right | Stereo position of the engine |
+| **UNISON** | 1–7 voices | Stacks detuned copies of the oscillator for a thick, wide sound |
+| **DETUNE** | 0–100 % | How far apart the unison copies are tuned (up to ±0.6 semitone) |
+| **SPREAD** | 0–100 % | How widely the unison copies are spread across the stereo field |
+| **NOISE** (Engine 2 panel only) | 0–100 % | White-noise level. It sounds even when Engine 2 is off |
+
+**WAVE mode**
+
+| Control | Range | What it does |
+|---|---|---|
+| **Wavetable view** | — | All frames of the table in 3-D. The bright line is the frame at the current position; a paler line shows the live modulated position while notes play |
+| **TABLE** selector | factory + imported | Click the left/right half to choose a table (see [the table list](#wavetables)). Right-click it to import or remove tables |
+| **⤓ Import** (header) | — | Import a `.wav` wavetable ([section 5.2](#52-importing-wavetables)) |
+| **WARP MODE** | OFF · BEND · SYNC · MIRR | Reshapes the waveform. The amount is set with **WARP** |
+| **POSITION** | 0–100 % | Where in the table to read. 0 % is the first frame, 100 % the last |
+| **WARP** | 0–100 % | Warp amount (no effect when WARP MODE is OFF) |
+
+| Warp mode | Effect |
+|---|---|
+| **OFF** | The waveform plays as stored |
+| **BEND** | Bends the cycle's timing, squeezing the waveform towards its end: brighter, with a vocal edge |
+| **SYNC** | Hard sync. The waveform restarts 1 to 8 times per cycle, giving the classic tearing sync sweep when WARP is modulated |
+| **MIRR** | Folds the second half of the cycle back on the first: hollow, symmetrical tones |
+
+> Warp modes add harmonics that aren't anti-aliased, so very high notes with a
+> lot of warp can sound slightly harsh.
+
+**ANALOG mode**
+
+The display shows the current waveform. The table selector and warp modes are
+hidden because they don't apply.
+
+| Control | Range | What it does |
+|---|---|---|
+| **SHAPE** (the POSITION knob) | 0–100 % | 0 % triangle → 50 % saw → 100 % pulse, morphing smoothly in between |
+| **PWM** (the WARP knob) | 0–100 % | Pulse width, from a square wave (0 %) to a thin pulse (100 %). Only audible when SHAPE is above 50 % |
+
+The saw and pulse edges are band-limited, so they stay clean on high notes.
+Modulating SHAPE with an LFO or envelope gives classic sweeps; an LFO on PWM
+gives the chorus-like pulse-width-modulation sound.
+
+**FM mode**
+
+| Control | Range | What it does |
+|---|---|---|
+| **TABLE** and **POSITION** | as WAVE | The *carrier* waveform. Basic Shapes at 0 % (a sine) gives classic two-operator FM |
+| **FM RATIO** | 1/4 … 13 | The modulator's frequency as a multiple of the note. Whole numbers (1, 2, 3…) sound harmonic; 1.5, 2.5 and 3.5 sound bell-like or clangorous |
+| **FM AMT** (the WARP knob) | 0–100 % | How hard the modulator bends the carrier. More amount means brighter, more complex tones |
+
+FM sounds come alive when FM AMT follows an envelope: route **ENV 2** to
+**E1 WARP** so each note starts bright and mellows, like an electric piano.
+
+<a id="wavetables"></a>
+**Factory wavetables**
+
+| # | Table | Position 0 % → 100 % |
+|---|---|---|
+| 1 | Basic Shapes | sine → triangle → saw → square |
+| 2 | Harmonic Sweep | one harmonic → 64 harmonics (pure → bright) |
+| 3 | Pulse Width | square → thin pulse |
+| 4 | Vowels | sung vowels A → E → I → O → U |
+| 5 | FM Bells | clean sine → metallic FM bell |
+| 6 | Hard Sync | sync sweep, ratio 1 → 8 |
+| 7 | Wavefold | soft sine → heavily folded |
+| 8 | Phase Distortion | rounded → sharp resonant peak |
+| 9 | Digital | smooth → crushed, stepped, low-bit |
+| 10 | Drawbars | organ registrations, mellow → full → percussive |
+| 11 | Spectral Comb | comb-filtered harmonics with a moving notch pattern |
+| 12 | Chaos | randomly evolving harmonic spectra |
+
+Imported tables follow the factory ones in the TABLE list. Every table,
+factory or imported, is band-limited, so high notes stay clean instead of
+aliasing.
+
+### 5.2 Importing wavetables
+
+You can load your own wavetables from `.wav` files, such as tables made for
+other wavetable synths, single-cycle waveforms, or slices of any sound.
+
+**Three ways to import**
+
+* Click **⤓** in an engine's header (WAVE or FM mode) and choose one or more
+  files.
+* Right-click the **TABLE** selector and choose **Import wavetable…**.
+* Drag `.wav` files from your file manager and drop them on an engine (desktop
+  app). Files dropped on Engine 2 go to Engine 2; anywhere else goes to
+  Engine 1.
+
+The new table is selected on that engine straight away, and its caption reads
+**TABLE · IMPORTED**.
+
+**How a file becomes a table**
+
+| The file | Terranos reads it as |
+|---|---|
+| Has a frame-size marker (a `clm` chunk, as written by many wavetable editors) | Frames of that size |
+| Length is a multiple of 2048 samples (the common wavetable layout) | 2048-sample frames |
+| 4096 samples or shorter | One single-cycle waveform |
+| Anything else | Consecutive 2048-sample slices |
+
+* Any PCM bit depth up to 32-bit, or 32-bit float. Stereo files are mixed to
+  mono.
+* Each frame is resampled to Terranos's internal size and normalised, so quiet
+  files play at full level and morphing keeps a steady loudness.
+* Up to 256 frames are kept. Longer files are thinned evenly across their
+  length.
+* Up to **16** imported tables at once.
+
+**Where imported tables live**
+
+Importing copies the file to **`~/.terranos/wavetables/`**. Every `.wav` in
+that folder loads automatically, in name order, each time Terranos starts
+(the plugin too). The table takes the file's name, so importing a file with
+the same name replaces the old table.
+
+To remove an imported table, select it, right-click the **TABLE** selector and
+choose **Remove "name"**. This also deletes its file from the folder. You can
+also delete files from the folder yourself while Terranos is closed.
+
+Presets remember imported tables **by name**. A preset that uses a table you
+no longer have falls back to Basic Shapes.
+
+### 5.3 Filters
+
+![Filters](guide/filters.png)
+
+Two filters shape the engines' combined output.
+
+| Control | Range | What it does |
+|---|---|---|
+| **Routing** (header) | SERIAL · PARALLEL · F1 ONLY | **Serial**: filter 1 feeds filter 2. **Parallel**: both filter the signal side by side and are mixed. **F1 only**: filter 2 is bypassed (the default) |
+| **Response display** | — | The combined frequency response. Violet node = filter 1, pink = filter 2. Drag a node sideways to set cutoff; scroll over it to change resonance |
+| **Type** | LP24 · LP12 · BP · HP · NOTCH | Low-pass 24 dB/oct (steep, classic), low-pass 12 dB/oct (gentle), band-pass, high-pass, notch |
+| **CUTOFF** | 20 Hz – 20 kHz | Where the filter starts acting |
+| **RESO** | 0–100 % | Resonance: a peak at the cutoff. High values whistle |
+| **DRIVE** | 0–100 % | Saturates the signal going into the filter |
+| **KEYTRACK** | 0–100 % | How much the cutoff follows the note played. At 100 % the cutoff moves one octave for each octave you play, so timbre stays even across the keyboard |
+
+The filter-2 type selector defaults to **HP** (high-pass), which is handy in
+serial mode for cleaning up low end.
+
+### 5.4 Amp
+
+![Modulation row](guide/modulation-row.png)
+
+The **AMP** panel sets how each note's volume evolves over time.
+
+The envelope editor shows four stages:
+
+* **A – Attack:** time to rise from silence to full level when a key goes down.
+* **D – Decay:** time to fall from full level to the sustain level.
+* **S – Sustain:** the level held while the key stays down.
+* **R – Release:** time to fade to silence after the key is released.
+
+Drag the points to edit the envelope:
+
+| Point | Drag to change |
+|---|---|
+| Peak (top) | Attack time (left/right) |
+| End of decay | Decay time (left/right) and sustain level (up/down) |
+| Start of release | Sustain level (up/down) |
+| End (bottom right) | Release time (left/right) |
+
+Times run from 1 ms to 8 s, and the current values are printed at the top of
+the editor. The time axis is stretched so that short, snappy settings are
+easy to adjust.
+
+| Control | What it does |
+|---|---|
+| **VELOCITY** | How much key velocity affects volume. 0 %: every note plays at full volume. 100 %: soft notes are much quieter than hard ones |
+| **LED** (header) | Glows with the envelope level of the most recent note |
+
+### 5.5 Modulators
+
+The **MODULATORS** panel edits the four time-based modulation sources. Pick
+one with the tabs at the top.
+
+**ENV 2 and ENV 3** are extra envelopes with the same controls as the amp
+envelope. They don't affect volume themselves; they do whatever you route
+them to, such as a filter sweep, a wavetable scan, a pitch blip or an FM
+amount. The thin meter to the right of the editor shows the envelope's live
+level.
+
+**LFO 1 and LFO 2** are low-frequency oscillators: repeating movement for
+vibrato, wobbles and slow evolving motion.
+
+| Control | Range | What it does |
+|---|---|---|
+| Display | — | One shape cycle, with a dot showing the motion |
+| **RATE** | 0.02–20 Hz, or a note length when synced | Speed |
+| **RETRIG** | on/off | On: every new note starts the LFO from the beginning of its cycle. Off: the LFO runs freely, so notes catch it wherever it is |
+| **SYNC** | on/off | Lock the rate to the tempo. The RATE knob then picks a note length, from 4 bars to 1/32 ([section 10](#10-tempo-and-sync)) |
+| Shape | SIN · TRI · SAW · RMP · SQR · S&H | Sine, triangle, saw (falling), ramp (rising), square, sample-and-hold (a new random value each cycle) |
+
+Each voice has its own LFOs, so held chords can move independently when RETRIG
+is off.
+
+The envelopes and LFOs do nothing until they're routed somewhere. See
+[Modulation in depth](#6-modulation-in-depth).
+
+### 5.6 Macros
+
+Four big knobs, **TONE, MORPH, WARP and WIDTH**, are modulation sources you
+turn by hand (M1–M4). Each can control many destinations at once.
+
+In every factory preset except **Init** they're pre-wired:
+
+| Macro | Routed to |
+|---|---|
+| **TONE** (M1) | Filter 1 cutoff (opens it by up to 3 octaves) |
+| **MORPH** (M2) | Engine 1 and Engine 2 position (SHAPE on an Analog engine) |
+| **WARP** (M3) | Engine 1 warp amount (PWM on Analog, FM AMT on FM) |
+| **WIDTH** (M4) | Unison detune |
+
+Change or add routes in the matrix rows **M1–M4** on the MOD page.
+
+### 5.7 Voice
+
+| Control | Range | What it does |
+|---|---|---|
+| **POLY / MONO / LEGATO** | — | **Poly**: up to 16 notes at once. **Mono**: one note at a time, retriggering the envelopes on each key. **Legato**: one note; overlapping notes slide without retriggering envelopes (good for leads and basses) |
+| **GLIDE** | Off – 2 s | Portamento: pitch slides between notes. Works in all modes; most natural in Mono/Legato |
+| **BEND** | 0–24 semitones | Pitch-bend wheel range (default ±2) |
+
+In Mono and Legato, Terranos remembers the keys you hold: release the top note
+and it returns to the previous one. Voice modes also apply to the
+arpeggiator's notes; an arp in Legato with a little glide slides between
+steps.
+
+When all 16 poly voices are busy, a new note takes over the oldest voice,
+preferring voices that are already releasing.
+
+### 5.8 Keyboard, wheels and output scope
+
+![Keyboard](guide/keyboard.png)
+
+* **Keyboard** (C2–C7): click to play, drag across keys for a glissando. The
+  lower on a key you click, the louder the note. Keys held by any source
+  (mouse, computer keys, MIDI or the arpeggiator) light up.
+* **PITCH wheel:** drag up/down to bend pitch; it springs back to the centre
+  when released.
+* **MOD wheel:** drag to set a value; it stays put. It's the **WHEEL**
+  modulation source and follows a MIDI controller's mod wheel (CC 1).
+* **OUTPUT** scope: the waveform currently leaving Terranos.
+
+The keyboard, wheels and scope appear at the bottom of every page.
+
+---
+
+## 6. Modulation in depth
+
+Modulation connects a **source** (something that moves) to a
+**destination** (a control it moves), with an **amount** from −100 % to
++100 %.
+
+### Two ways to make a connection
+
+**1. Right-click a knob.** Right-click any knob that can be modulated
+(POSITION/SHAPE, WARP/PWM/FM AMT, COARSE, LEVEL, DETUNE, filter 1 CUTOFF and
+RESO, filter 2 CUTOFF) or the wavetable display. A menu lists every source
+with a slider:
+
+* drag a slider right for positive modulation, left for negative;
+* **Clear all** removes every route to that destination.
+
+**2. Use the matrix** on the MOD page ([section 7](#7-mod-page)).
+
+### Sources
+
+| Source | Output | Notes |
+|---|---|---|
+| **ENV 2, ENV 3** | 0 → 1 | Restart with each note |
+| **LFO 1, LFO 2** | −1 ↔ +1 | Swing both ways around the knob's setting |
+| **VELO** | 0 → 1 | How hard the key was struck (for arp notes: after the step's velocity) |
+| **KEY** | −1 ↔ +1 | Note position: 0 at middle C, ±1 four octaves away |
+| **WHEEL** | 0 → 1 | Mod wheel (on screen or MIDI CC 1) |
+| **AFTER** | 0 → 1 | Channel aftertouch from a MIDI keyboard |
+| **RAND** | −1 ↔ +1 | A new random value for every note |
+| **M1–M4** | 0 → 1 | The four macro knobs |
+
+### Destinations and how far +100 % goes
+
+| Destination | What it moves | Full-scale amount |
+|---|---|---|
+| **E1 POS / E2 POS** | Position (WAVE, FM) or SHAPE (ANALOG) | the whole range |
+| **E1 PITCH / E2 PITCH** | Pitch | ±24 semitones (2 octaves) |
+| **E1 LEVEL / E2 LEVEL** | Engine level | full level range |
+| **E1 WARP / E2 WARP** | Warp (WAVE), PWM (ANALOG) or FM AMT (FM) | the whole range |
+| **DETUNE** | Unison detune of both engines | the whole range |
+| **F1 CUT / F2 CUT** | Filter cutoff | ±6 octaves |
+| **F1 RES** | Filter 1 resonance | the whole range |
+| **AMP** | Voice volume | ±100 % (up to double, down to silent) |
+| **PAN** | Voice pan | hard left ↔ hard right |
+
+Small amounts go a long way for pitch: +1 % of E1 PITCH is about a quarter of
+a semitone, which is the right size for vibrato.
+
+### Reading the knob rings
+
+* The **coloured arc** is the range modulation can push the knob through.
+  Sources that only go up (envelopes, velocity, macros) extend it one way;
+  LFOs, KEY and RAND extend it both ways.
+* The **dot** on the arc is the live position for the most recent note.
+* The knob itself still sets the **base value** that modulation starts from.
+
+When several sources hit the same destination, their amounts add up.
+
+---
+
+## 7. MOD page
+
+![Modulation matrix](guide/mod-matrix.png)
+
+### Modulation matrix
+
+Rows are sources and columns are destinations. Each cell is one route.
+
+| Action | Result |
+|---|---|
+| Drag a cell **up/down** | Set the amount (a drag of about 100 pixels covers −100 % to +100 %) |
+| **Shift** + drag | Fine adjustment |
+| **Double-click** | Clear the route |
+| Hover | Shows the amount as a number |
+
+Bars grow to the right in the main colour for positive amounts and to the left
+in orange for negative amounts.
+
+### Sources panel
+
+Live meters for all 13 sources, showing what each is doing for the most
+recently played note. It's useful for checking that an LFO is moving, or
+how velocity and aftertouch arrive from your keyboard. Bipolar sources rest
+in the middle.
+
+### Envelope and LFO panels
+
+The same ENV 2, ENV 3, LFO 1 and LFO 2 controls as on the SYNTH page, all
+visible at once, including each LFO's **SYNC** switch.
+
+---
+
+## 8. ARP page
+
+![ARP page](arp.png)
+
+The arpeggiator turns the keys you hold into a rhythmic sequence of notes.
+The pattern underneath decides which steps play, how loud, and at what
+transposition.
+
+### Arpeggiator
+
+![Arpeggiator controls](guide/arp-controls.png)
+
+| Control | Range | What it does |
+|---|---|---|
+| **⏻ Power** (header) | on/off | Turns the arpeggiator on. Switching it on or off releases any sounding notes |
+| **MODE** | UP · DOWN · UP/DN · RAND · ORDER · CHORD | The order of the notes (see below) |
+| **RATE** | 4 bars … 1/32 | Length of each step, as a note value at the current tempo (default 1/16) |
+| **OCTAVES** | 1–4 | How many octaves the pattern climbs through before it starts again |
+| **GATE** | 5–100 % | How long each note sounds, as a share of its step. **Tie** (100 %) runs each note into the next |
+| **SWING** | 50–75 % | Delays every second step. 50 % is straight, about 66 % is a triplet shuffle, 75 % is the heaviest swing |
+| **STEPS** | 1–16 | Pattern length: how many of the 16 steps are used before it repeats |
+| **LATCH** | on/off | Keeps the arpeggio playing after you let go. Playing a new chord replaces the latched one |
+
+**Modes**
+
+| Mode | Plays |
+|---|---|
+| **UP** | Lowest to highest, then up through each extra octave |
+| **DOWN** | Highest to lowest |
+| **UP/DN** | Up then down, without repeating the top and bottom notes |
+| **RAND** | A random held note (and octave) each step |
+| **ORDER** | The notes in the order you pressed them |
+| **CHORD** | All held notes together on every step, moving up an octave each step when OCTAVES is above 1 |
+
+### Pattern
+
+![Pattern](guide/arp-pattern.png)
+
+Each of the 16 columns is one step. The highlighted column is the step
+playing now. Steps beyond the **STEPS** length are dimmed and skipped.
+
+| Row | How to use it |
+|---|---|
+| **STEP** | Click a pad to turn the step into a **rest** (its light goes out) or back on. The arp still waits for a rest, but doesn't move to the next note |
+| **VELOCITY** | Drag up/down across the bars to draw velocities. A step's velocity scales the velocity you played: accents at 100 %, ghost notes at 30–50 % |
+| **TRANSPOSE** | Drag or double-click to shift a step by up to ±12 semitones, for octave jumps, fifths and melodic patterns |
+
+**RESET** (header) turns every step on at full velocity with no transpose.
+
+Velocity changes sound strongest when something responds to velocity: the
+**VELOCITY** knob in the AMP panel, or a **VELO** route to a filter cutoff.
+
+### Clock
+
+Shows the tempo the arpeggiator follows. In the desktop app you can set it
+with the **TEMPO** knob, or click **TAP** in time (four taps or more) to set
+it by feel. In the plugin it shows the host's tempo.
+
+### How the arpeggiator keeps time
+
+* **Desktop app:** the first note plays the moment you press a key, and the
+  clock runs from there at the tempo.
+* **Plugin, with the host playing:** steps line up with the host's beats and
+  bars. The first note waits for the next step on the grid, so patterns stay
+  in time with your track.
+* **Plugin, with the host stopped:** works like the desktop app, at the host's
+  tempo.
+
+---
+
+## 9. FX page
+
+![FX slots](guide/fx-slots.png)
+
+Five effects in a fixed order: **Drive → Chorus → Phaser → Delay → Reverb**.
+Each has a **⏻ power** button in its header; switched-off effects grey out
+and use no processing. Turning an effect back on starts it from silence, so
+you won't hear an old tail.
+
+| Effect | Controls |
+|---|---|
+| **DRIVE** | **DRIVE** (amount of saturation) · **MIX** (dry/driven blend) |
+| **CHORUS** | **RATE** 0.01–10 Hz · **DEPTH** 0–12 ms · **MIX** |
+| **PHASER** | **RATE** 0.05–5 Hz · **DEPTH** · **FEEDBACK** (negative and positive give different colours) · **MIX** |
+| **DELAY** | **SYNC** switch (header) · **TIME** 10–2000 ms, or a note length when synced · **FEEDBACK** 0–95 % (number of repeats) · **TONE** (darker ↔ brighter repeats) · **PING-PONG** (how strongly echoes bounce left/right) · **MIX** |
+| **REVERB** | **DECAY** 0.1–15 s · **DAMPING** (high-frequency absorption) · **PREDELAY** 0–200 ms · **DIFFUSION** (grainy ↔ smooth) · **MOD** (subtle movement in the tail) · **MIX** |
+
+With the delay's **SYNC** on, TIME picks a note value (for example 1/8 D,
+the dotted eighth that suits many arpeggios) and follows the tempo. Synced
+times longer than 4 seconds are capped at 4 seconds.
+
+### Output section
+
+* **Spectrum analyser** (20 Hz – 20 kHz): frequency content of the output. It
+  is tilted by +3 dB per octave so that a natural, balanced sound looks
+  roughly flat.
+* **Vectorscope:** stereo image. A vertical line is mono; a wide cloud is
+  wide stereo; a horizontal spread means out-of-phase content.
+* **L / R meters** with peak-hold markers.
+* **VOLUME:** the same master volume as in the top bar.
+
+The output has a gentle safety limiter that rounds off peaks above roughly
+−3 dBFS, so stacked chords never clip harshly. If you hear it squashing, lower
+the volume or the engine levels.
+
+---
+
+## 10. Tempo and sync
+
+Three things can follow the tempo: **LFO 1 and LFO 2** (their SYNC switches),
+the **delay** (its SYNC switch) and the **arpeggiator** (always).
+
+* **Desktop app:** set the tempo in the top bar's **TEMPO** box (40–240 BPM),
+  with the TEMPO knob on the ARP page, or with **TAP**. The tempo is saved in
+  presets.
+* **Plugin:** the tempo always comes from the host. Changing the host's tempo
+  changes synced LFOs, the delay and the arpeggiator immediately.
+
+**Note values**
+
+| Setting | Length | At 120 BPM |
+|---|---|---|
+| 4 BARS | 16 beats | 8 s |
+| 2 BARS | 8 beats | 4 s |
+| 1/1 | 4 beats (one bar) | 2 s |
+| 1/2 · 1/2 D · 1/2 T | 2 · 3 · 1⅓ beats | 1 s · 1.5 s · 667 ms |
+| 1/4 · 1/4 D · 1/4 T | 1 · 1½ · ⅔ beat | 500 · 750 · 333 ms |
+| 1/8 · 1/8 D · 1/8 T | ½ · ¾ · ⅓ beat | 250 · 375 · 167 ms |
+| 1/16 · 1/16 D · 1/16 T | ¼ · ⅜ · ⅙ beat | 125 · 188 · 83 ms |
+| 1/32 | ⅛ beat | 63 ms |
+
+**D** is dotted (1½ × the note), **T** is triplet (⅔ × the note). A synced
+LFO set to 1/4 completes one cycle per beat.
+
+---
+
+## 11. Presets
+
+### Browsing
+
+* **‹ / ›** next to the preset bar step through all presets.
+* **Click the preset name** or the **download (⤓) icon** to open the
+  **Presets** window, grouped by category. Click a name to load it.
+* Loading a preset releases any held notes.
+
+### Factory presets
+
+| Preset | Category | Character |
+|---|---|---|
+| Init | Init | A plain starting point: one sine wavetable engine, nothing routed |
+| Prism Pad | Pad | Slow, wide pad; envelope- and LFO-driven wavetable motion, chorus and long reverb |
+| Hyper Lead | Lead | Seven-voice supersaw lead, legato with glide, vibrato and delay |
+| Vox Morph | Pad | Vowel table swept by a slow LFO; the mod wheel adds more vowel movement |
+| FM Glass Keys | Keys | Velocity-sensitive bell piano built from the FM Bells wavetable |
+| Sync Growl | Bass | Mono sync bass with filter and warp envelopes and drive |
+| Digital Pluck | Pluck | Short crushed pluck with a snappy filter envelope and ping-pong delay |
+| Drawbar Drift | Keys | Organ with vibrato and chorus; the mod wheel changes the registration |
+| Fold Bass | Bass | Mono wavefold bass; velocity and envelope add bite |
+| Chaos Atmos | Atmos | Evolving random-spectrum texture with sample-and-hold motion and a huge reverb |
+| Comb Strings | Pad | Comb-filtered string ensemble with gentle movement |
+| Pulse Arp Bass | Bass | Pulse-width bass, short and punchy, ideal for sequenced lines |
+| Analog Brass | Lead | Two ANALOG engines (detuned saws and a sub pulse) with a brassy filter envelope |
+| FM Tine Piano | Keys | Two FM engines: an electric piano whose brightness follows the envelope and your velocity |
+| Synced Wobble | Bass | ANALOG bass with an LFO synced to 1/8 opening the filter; drive |
+| Arp Sequence | Sequence | Arpeggiator in UP/DN over two octaves with rests, accents, octave and fifth steps, and a synced dotted-eighth delay |
+
+### Saving
+
+1. Click the **upload (⤒) icon** at the left of the preset bar.
+2. Type a name (it starts with the current preset's name).
+3. Press **Enter** or click **Save**.
+
+Presets are saved to **`~/.terranos/presets/`** as `<name>.json` and appear in
+the **User** category of both the app and the plugin. Saving with an existing
+name replaces that file. Saved presets load every time Terranos starts.
+
+Preset files are plain JSON and store only the settings that differ from the
+defaults, so they're small and easy to share or edit by hand:
+
+```json
+{
+  "name": "My Pad",
+  "category": "User",
+  "values": {
+    "amp.a": 0.9,
+    "eng1.table": 12.0,
+    "eng1.unison": 5.0,
+    "mod.2.0": 0.35
+  },
+  "tables": {
+    "eng1": "My Wavetable"
+  }
+}
+```
+
+* Matrix routes are stored as `mod.<source>.<destination>`, numbered in the
+  order of the tables in [section 6](#6-modulation-in-depth), starting from 0.
+  For example, `mod.2.0` is LFO 1 → E1 POS.
+* `tables` appears only when an engine uses an imported table; Terranos uses
+  the name to find the table again.
+
+---
+
+## 12. Playing Terranos
+
+### Computer keyboard
+
+The keys are laid out like a piano, starting at C:
+
+```
+  W   E       T   Y   U       O   P
+A   S   D   F   G   H   J   K   L   ;
+C   D   E   F   G   A   B   C   D   E   (white keys)
+ C♯  D♯      F♯  G♯  A♯      C♯  D♯     (black keys)
+```
+
+* The **A** key plays the C of the current octave (C4, middle C, at start-up).
+* **Z** = octave down, **X** = octave up (C0 to C8).
+* Computer-key notes use velocity 100.
+* Keys don't play while you're typing in a text box (for example the preset
+  name).
+* In a plugin, some hosts keep these keys for their own shortcuts.
+
+### MIDI
+
+Connect a controller in the settings window (⚙), or play through your host
+when Terranos is a plugin. Terranos responds on **all MIDI channels** to:
+
+| Message | Effect |
+|---|---|
+| Note on / off | Play notes with velocity (through the arpeggiator when it's on) |
+| Pitch bend | Bends by the **BEND** range |
+| CC 1 (mod wheel) | Sets the on-screen MOD wheel and the WHEEL source |
+| CC 64 (sustain pedal) | Holds released notes until the pedal comes up |
+| Channel aftertouch | The AFTER source |
+| CC 123 (all notes off) | Releases everything and stops the arpeggiator |
+
+---
+
+## 13. Audio and MIDI settings
+
+In the desktop app, click **⚙** in the top-right corner.
+
+| Setting | What it does |
+|---|---|
+| Status line | The active device and sample rate, or why audio isn't running |
+| **Output** | Choose an audio output. *System default* follows your OS setting. Changing it restarts audio immediately |
+| **MIDI input** | Choose a MIDI port, or *None* |
+| **Restart audio** | Reopen the current output (for example after waking from sleep) |
+| **Refresh devices** | Re-scan for newly connected audio or MIDI devices |
+| **Panic (all notes off)** | Silence stuck notes |
+
+Your output and MIDI choices aren't remembered between launches. Use the
+`--device` and `--midi` options ([section 16](#16-command-line-options)) to
+start with specific devices.
+
+---
+
+## 14. Using Terranos as a plugin
+
+![Terranos in a plugin host](plugin.png)
+
+Terranos builds as a **CLAP** instrument plugin with the full interface.
+CLAP hosts include Bitwig Studio and REAPER, among others.
+
+### Build and install
+
+On macOS or Linux, from the `Terranos` folder:
+
+```bash
+./plugin/bundle.sh
+```
+
+This builds the plugin in release mode and installs it:
+
+| System | Installed to |
+|---|---|
+| macOS | `~/Library/Audio/Plug-Ins/CLAP/Terranos.clap` |
+| Linux | `~/.clap/Terranos.clap` |
+
+Use `./plugin/bundle.sh --no-install` to build only (the result is in
+`target/bundle/`). On Windows, run `cargo build --release -p terranos-clap`
+and copy `target\release\terranos_clap.dll` to
+`C:\Program Files\Common Files\CLAP\Terranos.clap`.
+
+Then rescan plugins in your host and add **Terranos** (vendor Terranos) to an
+instrument track.
+
+### What's different in the plugin
+
+* **Tempo** comes from the host. The top bar shows it, labelled **HOST**,
+  and the arpeggiator lines up with the host's beats while it plays.
+* **⚙** opens plugin settings: **Interface size** (70–130 %) and **Panic**.
+  There are no audio-device settings; the host handles audio and MIDI.
+* **Notes** come from the host's MIDI or note track. The on-screen keyboard
+  and computer keys also play.
+
+### Automation
+
+All of Terranos's parameters (338) can be automated. They're grouped by
+section and named so they're easy to find in a host's list, for example
+*Engine 1 Position*, *Filter 1 Cutoff*, *Mod LFO 1 > F1 CUT*,
+*Arpeggiator On* and *Arp Step 3 Velocity*. Changes you make in Terranos's
+window are reported to the host, so it can record them and knows the project
+has changed.
+
+### Saving with your project
+
+The host saves the complete sound with the project, including the preset
+name and any imported tables by name. To open the project on another
+computer, copy your imported `.wav` files into `~/.terranos/wavetables/` there
+too.
+
+> The plugin build is new. It has been tested by loading it into a CLAP test
+> host on Linux (parameters, notes, host tempo, state and the editor window).
+> If something misbehaves in your DAW, the troubleshooting table below covers
+> the common cases.
+
+---
+
+## 15. Sound design walkthroughs
+
+Start each walkthrough from **Init**, using the preset browser.
+
+### A. A classic filter-sweep bass
+
+1. **ANALOG** engine type, **SHAPE** 50 % (saw). **COARSE** −12.
+2. **VOICE**: MONO, **GLIDE** ≈ 40 ms.
+3. **Filter 1**: LP24, **CUTOFF** ≈ 300 Hz, **RESO** ≈ 40 %.
+4. **MODULATORS → ENV 2**: attack at minimum, decay ≈ 250 ms, sustain ≈ 10 %.
+5. Right-click filter 1 **CUTOFF** and set **ENV 2** to about +50 %. Every note
+   now opens with a "wow".
+6. **AMP**: sustain 100 %, release ≈ 80 ms.
+7. Optional: turn on **DRIVE** on the FX page.
+
+### B. An evolving wavetable pad
+
+1. **TABLE**: Harmonic Sweep, **UNISON** 5, **DETUNE** ≈ 30 %, **SPREAD** ≈ 80 %.
+2. **AMP**: attack ≈ 1 s, release ≈ 2 s.
+3. **MODULATORS → LFO 1**: SIN, **RATE** ≈ 0.15 Hz, **RETRIG** off.
+4. Right-click **POSITION** and set **LFO 1** to about +40 %. Watch the
+   wavetable view scan back and forth.
+5. Turn on **Engine 2**: **TABLE** Vowels, **COARSE** +12, **LEVEL** ≈ 50 %.
+6. Route **LFO 2** (SIN, 0.3 Hz) to **PAN** at about +30 % for stereo drift.
+7. FX: **CHORUS** on, **REVERB** on with **DECAY** ≈ 5 s and **MIX** ≈ 40 %.
+
+### C. A velocity-sensitive pluck
+
+1. **TABLE**: Digital, **POSITION** ≈ 35 %.
+2. **AMP**: attack minimum, decay ≈ 450 ms, sustain 0 %, release ≈ 300 ms,
+   **VELOCITY** ≈ 80 %.
+3. **Filter 1**: LP24, **CUTOFF** ≈ 500 Hz, **RESO** ≈ 50 %.
+4. **ENV 2**: decay ≈ 250 ms, sustain 0 %; route it to **F1 CUT** at about +60 %.
+5. On the MOD page, route **VELO → F1 CUT** at about +30 % so harder hits
+   sound brighter.
+6. FX: **DELAY** on with **SYNC** on, **TIME** 1/8 D, **FEEDBACK** ≈ 45 %.
+
+### D. Expressive control with macros
+
+1. Load any factory preset except Init; the macros are already wired.
+2. Turn **TONE** for brightness, **MORPH** to scan both engines, **WARP** to
+   add warp character and **WIDTH** for a fatter stack.
+3. On the MOD page, add more routes in rows **M1–M4**. For example, also send
+   **M1 (TONE)** to **F1 RES** at about +20 % so opening the filter adds bite.
+
+### E. Hard-sync lead
+
+1. **TABLE**: Basic Shapes at the saw position (≈ 67 %).
+2. **WARP MODE**: SYNC, **WARP** ≈ 10 %.
+3. **ENV 2**: decay ≈ 600 ms, sustain ≈ 20 %; route to **E1 WARP** at about +60 %.
+4. **VOICE**: LEGATO, **GLIDE** ≈ 60 ms.
+5. Route **WHEEL → E1 WARP** at about +40 % so the mod wheel pushes the sync
+   further.
+6. Route **LFO 1** (SIN, ≈ 5.5 Hz, RETRIG off) to **E1 PITCH** at about +1 %
+   for vibrato.
+
+### F. An FM electric piano
+
+1. **FM** engine type, **TABLE** Basic Shapes, **POSITION** 0 % (sine),
+   **FM RATIO** 1, **FM AMT** ≈ 10 %.
+2. **ENV 2**: attack minimum, decay ≈ 900 ms, sustain ≈ 5 %. Route **ENV 2 →
+   E1 WARP** at about +35 %: each note starts bright and mellows.
+3. Route **VELO → E1 WARP** at about +25 % so harder playing sounds brighter.
+4. **AMP**: attack minimum, decay ≈ 2.5 s, sustain ≈ 25 %, **VELOCITY** ≈ 75 %.
+5. For the "tine", turn on **Engine 2** as FM with **FM RATIO** 13, a low
+   **LEVEL**, and route **ENV 2 → E2 LEVEL** so it only sounds at the attack.
+6. FX: **CHORUS** on for movement.
+
+### G. A tempo-synced arpeggio
+
+1. Start from **Digital Pluck** (or walkthrough C).
+2. On the ARP page, switch the arpeggiator on: **MODE** UP/DN, **RATE** 1/16,
+   **OCTAVES** 2, **GATE** ≈ 45 %.
+3. In the pattern, click steps 3, 7, 11 and 14 to make rests. Draw lower
+   velocities on the even steps for accents on the beat.
+4. Set step 13's **TRANSPOSE** to +12 for an octave jump.
+5. Add a little **SWING** (≈ 55–60 %).
+6. FX: **DELAY** with **SYNC** on and **TIME** 1/8 D.
+7. Hold a chord. Turn **LATCH** on to keep it playing while you tweak the
+   filter.
+
+---
+
+## 16. Command-line options
+
+These apply to the desktop app. Pass options after `--`, for example
+`cargo run --release -- --preset "Prism Pad"`.
+
+| Option | Effect |
+|---|---|
+| `--list-devices` | Print audio outputs and MIDI inputs with their numbers, then exit |
+| `--device N` | Start on audio output number N |
+| `--midi N` | Connect MIDI input number N |
+| `--preset "NAME"` | Start with this preset (factory or saved) |
+| `--page synth\|mod\|arp\|fx` | Start on this page |
+| `--no-audio` | Don't open an audio device (preview mode) |
+| `--render FILE.wav` | Render a 9-second demo phrase to a WAV file without opening the window; combine with `--preset` |
+| `--demo` | Hold a chord at start-up (handy for checking visuals) |
+
+---
+
+## 17. Troubleshooting
+
+| Problem | Things to check |
+|---|---|
+| **No sound** | Open ⚙: does the status say *preview mode*? Choose a different **Output** or click **Restart audio**. Check **VOLUME**, that at least one engine's **⏻** is on with **LEVEL** above 0, and that the **AMP** sustain isn't 0 for held notes |
+| **A filter makes everything silent** | Filter 1 **CUTOFF** may be very low with LP24, or filter 2 may be a low-pass at a low cutoff in SERIAL. Try **F1 ONLY** routing |
+| **Arp is on but nothing plays** | Hold at least one key (or turn on **LATCH** and play a chord). Check that some steps within the **STEPS** length are lit. In a plugin with the host playing, the first note waits for the next step |
+| **Arp notes are cut very short** | Raise **GATE**, or lengthen the **AMP** decay/sustain |
+| **Synced LFO or delay doesn't follow the tempo** | Check its **SYNC** switch. In the plugin, check the host's tempo |
+| **Import says the file can't be read** | Terranos reads uncompressed `.wav` only (PCM up to 32-bit, or 32-bit float). Convert MP3, AIFF or compressed WAV files first. Files over 64 MB of audio are refused |
+| **"only 16 imported tables fit"** | Remove a table (right-click TABLE → Remove) or delete files from `~/.terranos/wavetables/` |
+| **A preset plays Basic Shapes instead of my table** | The imported table it used is no longer in `~/.terranos/wavetables/` (or was renamed). Copy the file back |
+| **Plugin doesn't appear in the host** | Rescan plugins. Check the file is in the folder in [section 14](#14-using-terranos-as-a-plugin) and that the host supports CLAP. On macOS, if you copied the bundle from elsewhere, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/Terranos.clap` |
+| **Plugin window is blank or tiny** | Choose another size in ⚙ → **Interface size**. The interface needs OpenGL |
+| **Computer keys don't play** | Click on an empty part of the window so no text box has focus. Check the octave with **Z/X**. In a plugin, your host may be using those keys |
+| **MIDI keyboard doesn't play** | Select it under **MIDI input** in ⚙; click **Refresh devices** if you plugged it in after launching |
+| **Stuck notes** | ⚙ → **Panic**, or load a preset |
+| **Crackles or dropouts** | Use a `--release` build. Lower **UNISON** on both engines or play fewer notes; seven-voice unison on both engines across 16 notes is the heaviest case |
+| **Clicks on the 17th note** | All 16 voices are in use, so the oldest is being stolen; shorten the release or play fewer notes |
+| **Harsh high notes with warp** | Reduce **WARP** or use warp mode OFF for high parts. Very high FM AMT at high FM RATIO can also sound harsh on top notes |
+| **Sound is squashed** | The output safety limiter is working; lower **VOLUME** or the engine levels |
+| **Saved presets missing** | They're in `~/.terranos/presets/` as `.json` files; check that the file is there and is valid JSON |
+
+---
+
+## 18. Reference tables
+
+### Default values (Init)
+
+| Section | Default |
+|---|---|
+| Engine 1 | on, WAVE, Basic Shapes, position 0 %, level 80 %, unison 1, detune 20 %, spread 60 %, FM ratio 1 |
+| Engine 2 | off, WAVE, Harmonic Sweep, otherwise as Engine 1 |
+| Filter 1 | LP24, 2.4 kHz, resonance 20 % |
+| Filter 2 | HP, 40 Hz, resonance 20 % |
+| Routing | F1 ONLY |
+| Amp envelope | A 5 ms · D 400 ms · S 80 % · R 350 ms · velocity 50 % |
+| ENV 2 | A 10 ms · D 600 ms · S 20 % · R 500 ms |
+| ENV 3 | A 800 ms · D 1.5 s · S 50 % · R 1.2 s |
+| LFO 1 | sine, 0.8 Hz, retrigger on, sync off (1/4 when synced) |
+| LFO 2 | triangle, 5 Hz, retrigger on, sync off (1/4 when synced) |
+| Voice | poly, glide off, bend ±2 semitones |
+| Tempo | 120 BPM |
+| Arpeggiator | off · UP · 1/16 · 1 octave · gate 60 % · no swing · 16 steps, all on, full velocity · latch off |
+| FX | Delay and Reverb on; Drive, Chorus, Phaser off; delay sync off (1/8 D when synced) |
+| Volume | 80 % |
+
+### Limits
+
+| Item | Value |
+|---|---|
+| Polyphony | 16 voices |
+| Unison | 7 oscillators per engine |
+| Factory wavetables | 12 tables × 32 frames |
+| Imported wavetables | 16 tables × up to 256 frames |
+| Modulation | 13 sources × 14 destinations |
+| Envelope times | 1 ms – 8 s |
+| LFO rate | 0.02 – 20 Hz, or 4 bars – 1/32 synced |
+| Delay time | 10 ms – 2 s, or up to 4 s synced |
+| Tempo (desktop) | 40 – 240 BPM |
+| Arpeggiator | 16 steps, 1–4 octaves, up to 32 held keys |
+| Plugin parameters | 338 |
+| Keyboard range | C2 – C7 on screen; full MIDI range via MIDI or Z/X |
