@@ -56,6 +56,10 @@ struct Cfg {
     env: [[f32; 4]; 2],
     lfo_shape: [usize; 2],
     lfo_rate: [f32; 2],
+    mseg: [crate::mseg::Shape; 2],
+    /// MSEG passes per second, and whether each loops.
+    mseg_rate: [f32; 2],
+    mseg_loop: [bool; 2],
     lfo_retrig: [bool; 2],
     macros: [f32; 4],
     matrix: [[f32; ND]; NS],
@@ -209,6 +213,7 @@ struct Voice {
     env: [Env; 2],
     lfo_phase: [f32; 2],
     lfo_held: [f32; 2],
+    mseg_phase: [f32; 2],
     random: f32,
     phases: [[f32; UNISON]; 2],
     /// FM modulator phases.
@@ -248,6 +253,7 @@ impl Default for Voice {
             env: [Env::default(); 2],
             lfo_phase: [0.0; 2],
             lfo_held: [0.0; 2],
+            mseg_phase: [0.0; 2],
             random: 0.0,
             phases: [[0.0; UNISON]; 2],
             mphases: [[0.0; UNISON]; 2],
@@ -379,6 +385,15 @@ impl TerranosSynth {
                 l.rate.get()
             };
             c.lfo_retrig[e] = l.retrig.get() > 0.5;
+            let ms = &p.mseg[e];
+            c.mseg[e] = crate::mseg::Shape::from_params(ms);
+            c.mseg_rate[e] = 1.0
+                / if ms.sync.get() > 0.5 {
+                    div_seconds(idx(&ms.div), self.bpm)
+                } else {
+                    ms.time.get().max(0.001)
+                };
+            c.mseg_loop[e] = idx(&ms.mode) == 1;
         }
         c.noise = p.noise.get();
         c.routing = idx(&p.routing).min(2);
@@ -445,6 +460,7 @@ impl TerranosSynth {
             }
             for i in 0..2 {
                 voice.lfo_phase[i] = if retrig[i] { 0.0 } else { free[i] };
+                voice.mseg_phase[i] = 0.0;
             }
             if !was_active {
                 // spread unison start phases so stacks don't start in a phase-locked spike
@@ -715,6 +731,11 @@ impl TerranosSynth {
                 v.lfo_phase[i] = ph.fract();
                 src[SRC_LFO1 + i] = lfo_value(c.lfo_shape[i], v.lfo_phase[i], v.lfo_held[i]);
             }
+            for i in 0..2 {
+                let ph = v.mseg_phase[i] + c.mseg_rate[i] * dt;
+                v.mseg_phase[i] = if c.mseg_loop[i] { ph.fract() } else { ph.min(1.0) };
+                src[SRC_MSEG + i] = c.mseg[i].eval(v.mseg_phase[i]);
+            }
             src[SRC_VEL] = v.velocity;
             src[SRC_KEY] = (v.note as f32 - 60.0) / 48.0;
             src[SRC_WHEEL] = globals[0];
@@ -736,6 +757,7 @@ impl TerranosSynth {
             v.mods = m;
             if vi == self.last_voice {
                 self.shared.publish(&src, &m);
+                self.shared.set_mseg_pos(v.mseg_phase);
             }
             // glide
             if c.glide > 0.0 {

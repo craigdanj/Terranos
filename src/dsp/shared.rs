@@ -12,6 +12,8 @@ pub struct Shared {
     /// Last-played voice's modulation sources and scaled destination offsets.
     src: [AtomicU32; NS],
     dest: [AtomicU32; ND],
+    /// Last-played voice's MSEG playheads (0..1).
+    mseg_pos: [AtomicU32; 2],
     live_pos: [AtomicU32; 2],
     live: AtomicU32,
     amp: AtomicU32,
@@ -75,6 +77,15 @@ impl Shared {
         for (a, v) in self.dest.iter().zip(dest) {
             st(a, *v);
         }
+    }
+
+    pub fn set_mseg_pos(&self, p: [f32; 2]) {
+        st(&self.mseg_pos[0], p[0]);
+        st(&self.mseg_pos[1], p[1]);
+    }
+
+    pub fn mseg_pos(&self, i: usize) -> f32 {
+        ld(&self.mseg_pos[i.min(1)])
     }
 
     pub fn publish_voices(
