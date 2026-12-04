@@ -1,9 +1,11 @@
 # Terranos
 
-A polyphonic **wavetable synthesizer** for the desktop.
+A polyphonic **wavetable synthesizer**, as a desktop app and a **CLAP plugin**.
 Audio runs on **Soniclaw**; the interface is built with **crug**.
 
 ![Synth page](docs/synth.png)
+
+**New to Terranos? Read the [User Guide](docs/USER_GUIDE.md)**: every control, the arpeggiator, tempo sync, importing wavetables, the plugin, presets, MIDI and sound-design walkthroughs.
 
 ## Run
 
@@ -13,15 +15,19 @@ Terranos expects to sit next to its two libraries:
 projects/
 ├── Soniclaw/
 ├── crug/
-└── terranos/      ← this folder
+└── Terranos/      ← this folder
+    ├── src/       engine, interface, desktop app
+    └── plugin/    CLAP plugin
 ```
 
 ```bash
 cargo run --release                      # open the synth on the default output
 cargo run --release -- --list-devices    # list audio outputs and MIDI inputs
 cargo run --release -- --device 1 --midi 0
-cargo run --release -- --preset "Prism Pad"
-cargo run --release -- --render demo.wav --preset "FM Glass Keys"   # offline, no hardware
+cargo run --release -- --preset "Arp Sequence" --page arp
+cargo run --release -- --render demo.wav --preset "FM Tine Piano"   # offline, no hardware
+
+./plugin/bundle.sh                       # build + install Terranos.clap (macOS/Linux)
 ```
 
 Play with the on-screen keyboard, a MIDI controller, or the computer keyboard
@@ -34,69 +40,90 @@ modulation display, but the audio is discarded.
 
 | Section | What it does |
 |---|---|
-| **2 wavetable engines** | 12 factory tables × 32 frames (Basic Shapes, Harmonic Sweep, Pulse Width, Vowels, FM Bells, Hard Sync, Wavefold, Phase Distortion, Digital, Drawbars, Spectral Comb, Chaos). Smooth position morphing; coarse/fine tune, level, pan; **unison** up to 7 voices with detune and stereo spread; **warp** modes Bend, Sync and Mirror |
-| **Anti-aliasing** | Every frame is stored as per-octave band-limited mip levels built with Soniclaw's FFT; the oscillator picks the level whose top harmonic stays below 0.45 × sample rate |
+| **2 engines** | Each **WAVE**, **ANALOG** or **FM**. WAVE: 12 factory tables × 32 frames plus up to 16 imported, smooth position morphing, warp modes Bend, Sync and Mirror. ANALOG: PolyBLEP triangle → saw → pulse morph with PWM. FM: wavetable carrier phase-modulated by a sine at 16 ratios. All: coarse/fine tune, level, pan, **unison** up to 7 voices with detune and stereo spread |
+| **Wavetable import** | `.wav` files (frame size from a `clm` chunk, 2048-sample frames, or single cycles), drag-and-drop or file dialog; kept in `~/.terranos/wavetables`; swapped into the running engine without locks |
+| **Anti-aliasing** | Every frame is stored as per-octave band-limited mip levels built with Soniclaw's FFT; the oscillator picks the level whose top harmonic stays below 0.45 × sample rate (FM widens the choice to cover its sidebands) |
 | **Noise** | White noise layer |
-| **2 filters** | State-variable (TPT) LP24 / LP12 / BP / HP / Notch with drive and key tracking; serial, parallel or F1-only routing. Drag the nodes in the response display to set cutoff, scroll to set resonance |
+| **2 filters** | State-variable (TPT) LP24 / LP12 / BP / HP / Notch with drive and key tracking; serial, parallel or F1-only routing |
 | **Amp** | Exponential ADSR with velocity sensitivity |
-| **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (sine, triangle, saw, ramp, square, S&H, retrigger or free-running), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, routed through a **13 × 14 matrix** to engine position, pitch, level and warp, unison detune, filter cutoff and resonance, amp and pan |
+| **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (six shapes, retrigger, **tempo sync**), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, through a **13 × 14 matrix** |
+| **Arpeggiator** | Up, down, up/down, random, as-played and chord modes; 4 bars – 1/32 incl. dotted and triplet; 1–4 octaves; gate; swing; latch; a **16-step pattern** with rests, per-step velocity and transpose; tap tempo; follows the host's bars in the plugin |
 | **Voices** | 16-voice poly, mono or legato, glide, pitch-bend range, sustain pedal |
-| **FX** | Drive → Chorus → Phaser → Ping-pong delay → Reverb, each switchable. Drive, chorus, phaser and reverb are Soniclaw `AutomatedEffect`s; the delay is Terranos's own |
+| **FX** | Drive → Chorus → Phaser → Ping-pong delay (tempo-syncable) → Reverb, each switchable |
 | **Output** | Volume with a gentle safety soft-clip, spectrum analyser, vectorscope and meters |
 
-## Modulating things
+## Pages
 
-* **Right-click any knob with a ring** (position, warp, coarse, level, detune,
-  cutoff, resonance) to get a slider per modulation source.
-* Or use the **MOD page** matrix: drag a cell up or down, Shift for fine, double-click to clear.
-* Modulated knobs show their **modulation span** as a coloured ring and, while
-  notes are held, a **live dot** riding it. The wavetable display shows the
-  live scan position too.
+![MOD page](docs/mod.png)
+![ARP page](docs/arp.png)
+![FX page](docs/fx.png)
+
+## CLAP plugin
+
+`plugin/` wraps the same engine and interface as a CLAP instrument:
+
+* all 338 parameters automatable, with stable IDs and readable names
+  (*Engine 1 Position*, *Mod LFO 1 > F1 CUT*, *Arp Step 3 Velocity*);
+* the full sound saved with the host project (preset JSON);
+* host tempo and song position drive synced LFOs, the delay and the arp;
+* the crug interface in the host's window, through a port of `egui-baseview`
+  to egui 0.38 (`plugin/src/editor`, MIT) with selectable interface sizes.
+
+![Plugin editor](docs/plugin.png)
+
+`cargo run -p terranos-clap --example host_check -- --gui shot.png` drives the
+plugin through the CLAP ABI like a DAW would and screenshots its editor.
 
 ## Presets
 
-Twelve factory presets ship in code (`src/presets.rs`). The preset bar's save
-button writes JSON to `~/.terranos/presets/`; those files load at start-up and
-appear in the browser. A preset stores only values that differ from the
-defaults, so presets keep working as parameters are added.
-
-![MOD page](docs/mod.png)
-![FX page](docs/fx.png)
+Sixteen factory presets ship in code (`src/presets.rs`). The preset bar's save
+button writes JSON to `~/.terranos/presets/`; those files load at start-up in
+both the app and the plugin. A preset stores only values that differ from the
+defaults (plus imported table names), so presets keep working as parameters
+are added.
 
 ## Code map
 
 | File | Role |
 |---|---|
-| `src/wavetables.rs` | Factory table generators, FFT band-limiting, table reads |
-| `src/dsp/synth.rs` | Voices, oscillators, unison, warp, filters, mod matrix, voice allocation |
-| `src/dsp/parts.rs` | Envelope, LFO shapes, SVF filter, RNG |
-| `src/dsp/delay.rs` | Ping-pong delay |
+| `src/lib.rs` | The library shared by the app and the plugin |
+| `src/main.rs` | Desktop app entry point and command line |
+| `src/wavetables.rs` | Factory table generators, FFT band-limiting, table reads, WAV import |
+| `src/dsp/synth.rs` | Voices, oscillator types, unison, warp, FM, filters, mod matrix, voice allocation, clock |
+| `src/dsp/arp.rs` | Arpeggiator and step pattern |
+| `src/dsp/parts.rs` | Envelope, LFO shapes, SVF filter, PolyBLEP oscillator, RNG |
+| `src/dsp/delay.rs` | Ping-pong delay with tempo sync |
 | `src/dsp/mod.rs` | Engine graph: synth → FX slots → master + UI tap |
-| `src/dsp/shared.rs` | Lock-free audio → UI telemetry (voices, live modulation, peaks) |
-| `src/params.rs` | Every parameter (Soniclaw `Parameter` atomics), matrix layout |
-| `src/audio.rs` | Soniclaw `OutputHost`, preview-mode thread, MIDI input |
+| `src/dsp/shared.rs` | Lock-free audio ↔ UI telemetry and the wavetable-bank hand-off |
+| `src/params.rs` | Every parameter (Soniclaw `Parameter` atomics), matrix layout, tempo divisions |
+| `src/audio.rs` | Soniclaw `OutputHost`, preview-mode thread, MIDI input (desktop app) |
 | `src/presets.rs` | Factory presets, JSON save/load |
-| `src/ui/` | crug interface: pages, parameter-bound controls, analysis |
+| `src/ui/` | crug interface: pages, parameter-bound controls, analysis; `standalone.rs` is the desktop window |
+| `plugin/src/lib.rs` | CLAP entry, params, state, ports, processing |
+| `plugin/src/gui.rs` | CLAP gui extension and the plugin's interface host |
+| `plugin/src/editor/` | egui 0.38 ↔ baseview window glue |
 
 **Real-time rules:** the audio callback never allocates, locks or does I/O. The
 UI writes parameters, which are atomic; notes travel through bounded SPSC
-queues; telemetry comes back through atomics; and audio for the scopes comes
-back through a lock-free ring buffer.
+queues; telemetry comes back through atomics; scope audio comes back through a
+lock-free ring buffer; and new wavetable banks are handed over with `try_lock`
+only, the old bank being freed on the UI thread.
 
 ## Tests
 
 ```bash
-cargo test
+cargo test --workspace
 ```
 
-The tests cover the wavetable bank (finite, normalised, band-limit level
-selection), the envelope and filter, parameter IDs, preset round-trips, and an
-offline render of **every factory preset**: each must produce finite audio,
-not be silent, and stay under full scale.
+The tests cover the wavetable bank and WAV import, the envelope, filter and
+analog oscillator, parameter IDs, preset round-trips, arpeggiator modes,
+timing, swing and latch, synced LFOs, the three engine types, swapping banks
+in a running engine, an offline render of **every factory preset**, and the
+plugin driven through the CLAP ABI (parameters, notes, host tempo, state).
 
 ## Notes
 
 * Soniclaw declares Rust 1.100. With an older toolchain, build with
-  `cargo build --ignore-rust-version`.
+  `--ignore-rust-version`.
 * Terranos doesn't use Soniclaw's `ui` feature: crug (egui 0.38) provides the
   interface, so no second egui version is pulled in.
