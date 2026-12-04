@@ -45,9 +45,10 @@ output, MIDI input, last preset, window size and MIDI-learn links in
 |---|---|
 | **2 engines** | Each **WAVE**, **ANALOG** or **FM**. WAVE: 12 factory tables × 32 frames plus up to 16 imported, smooth position morphing, warp modes Bend, Sync and Mirror. ANALOG: PolyBLEP triangle → saw → pulse morph with PWM. FM: wavetable carrier phase-modulated by a sine at 16 ratios. All: coarse/fine tune, level, pan, **unison** up to 7 voices with detune and stereo spread |
 | **Wavetable import** | `.wav` files (frame size from a `clm` chunk, 2048-sample frames, or single cycles), drag-and-drop or file dialog; kept in `~/.terranos/wavetables`; swapped into the running engine without locks |
-| **Anti-aliasing** | Every frame is stored as per-octave band-limited mip levels built with Soniclaw's FFT; the oscillator picks the level whose top harmonic stays below 0.45 × sample rate (FM widens the choice to cover its sidebands) |
+| **Anti-aliasing** | Every frame is stored as per-octave band-limited mip levels built with Soniclaw's FFT; the oscillator picks the level whose top harmonic stays below 0.45 × sample rate (FM widens the choice to cover its sidebands). Warp modes and FM run **2× or 4× oversampled** (half-band FIR decimators, flat to 19 kHz, > 74 dB rejection), cutting their aliasing by 12–45 dB |
+| **Smoothness** | Knob values glide (8 ms); every control value is ramped per sample between 32-frame modulation updates; stolen voices fade out over 4 ms; a 5 Hz DC blocker per voice |
 | **Noise** | White noise layer |
-| **2 filters** | State-variable (TPT) LP24 / LP12 / BP / HP / Notch with drive and key tracking; serial, parallel or F1-only routing |
+| **2 filters** | State-variable (TPT) LP24 / LP12 / BP / HP / Notch, plus a zero-delay-feedback 4-pole **ladder** with saturating, self-oscillating resonance; drive and key tracking; serial, parallel or F1-only routing |
 | **Amp** | Exponential ADSR with velocity sensitivity |
 | **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (six shapes, retrigger, **tempo sync**), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, through a **13 × 14 matrix** |
 | **Arpeggiator** | Up, down, up/down, random, as-played and chord modes; 4 bars – 1/32 incl. dotted and triplet; 1–4 octaves; gate; swing; latch; a **16-step pattern** with rests, per-step velocity and transpose; tap tempo; follows the host's bars in the plugin |
@@ -127,7 +128,7 @@ only, the old bank being freed on the UI thread.
 cargo test --workspace
 ```
 
-The tests cover undo/redo, MIDI learn, saved settings, the wavetable bank and WAV import, the envelope, filter and
+The tests cover aliasing at 1×/2×/4× (measured by FFT), knob glides, click-free voice stealing, the ladder filter and decimators, undo/redo, MIDI learn, saved settings, the wavetable bank and WAV import, the envelope, filter and
 analog oscillator, parameter IDs, preset round-trips, arpeggiator modes,
 timing, swing and latch, synced LFOs, the three engine types, swapping banks
 in a running engine, an offline render of **every factory preset**, and the

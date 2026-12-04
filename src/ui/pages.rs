@@ -191,7 +191,7 @@ fn filter_module(app: &mut App, ui: &mut Ui) {
                     let f = &params.filt[i];
                     let res = f.res.get();
                     let (kind, gain, q) = match idx(&f.kind) {
-                        0 | 1 => (FilterKind::HighCut, 0.0, 0.5 + res * 6.0),
+                        0 | 1 | 5 => (FilterKind::HighCut, 0.0, 0.5 + res * 6.0),
                         2 => (FilterKind::Bell, 12.0, 0.6 + res * 6.0),
                         3 => (FilterKind::LowCut, 0.0, 0.5 + res * 6.0),
                         _ => (FilterKind::Notch, 0.0, 0.4 + res * 4.0),
@@ -239,7 +239,9 @@ fn filter_module(app: &mut App, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     crug::caption(ui, if i == 0 { "FILTER 1" } else { "FILTER 2" });
                     ui.add_space(4.0);
-                    segmented(ui, &f.kind, &FILTER_TYPES, c, 52.0);
+                    segmented(ui, &f.kind, &FILTER_TYPES, c, 56.0).on_hover_text(
+                        "LP24/LP12: low-pass · BP: band-pass · HP: high-pass · NOTCH · LADDER: 4-pole ladder low-pass with saturating resonance",
+                    );
                 });
                 knob_row(ui, 92.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -361,7 +363,13 @@ fn macros_module(app: &mut App, ui: &mut Ui) {
 
 fn voice_module(app: &mut App, ui: &mut Ui) {
     let (params, shared) = (app.params.clone(), app.shared.clone());
-    Module::new("VOICE").show(ui, |ui| {
+    Module::new("VOICE")
+        .header(|ui| {
+            segmented(ui, &params.quality, &QUALITY, col::E2, 30.0).on_hover_text(
+                "Oversampling for warp modes and FM: removes the harsh aliasing on high notes. 2× is a good default; 4× is cleaner but uses more CPU",
+            );
+        })
+        .show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
         segmented(ui, &params.mode, &VOICE_MODES, col::E2, 62.0);
         ui.horizontal_top(|ui| {

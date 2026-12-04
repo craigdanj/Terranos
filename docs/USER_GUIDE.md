@@ -357,7 +357,7 @@ Two filters shape the engines' combined output.
 |---|---|---|
 | **Routing** (header) | SERIAL · PARALLEL · F1 ONLY | **Serial**: filter 1 feeds filter 2. **Parallel**: both filter the signal side by side and are mixed. **F1 only**: filter 2 is bypassed (the default) |
 | **Response display** | — | The combined frequency response. Violet node = filter 1, pink = filter 2. Drag a node sideways to set cutoff; scroll over it to change resonance |
-| **Type** | LP24 · LP12 · BP · HP · NOTCH | Low-pass 24 dB/oct (steep, classic), low-pass 12 dB/oct (gentle), band-pass, high-pass, notch |
+| **Type** | LP24 · LP12 · BP · HP · NOTCH · LADDER | Low-pass 24 dB/oct (steep, clean), low-pass 12 dB/oct (gentle), band-pass, high-pass, notch, and **ladder** (see below) |
 | **CUTOFF** | 20 Hz – 20 kHz | Where the filter starts acting |
 | **RESO** | 0–100 % | Resonance: a peak at the cutoff. High values whistle |
 | **DRIVE** | 0–100 % | Saturates the signal going into the filter |
@@ -365,6 +365,21 @@ Two filters shape the engines' combined output.
 
 The filter-2 type selector defaults to **HP** (high-pass), which is handy in
 serial mode for cleaning up low end.
+
+**LADDER** is a 4-pole (24 dB/oct) low-pass modelled on the classic transistor
+ladder found in vintage analog synths. Compared with LP24 it sounds fatter and
+rounder:
+
+* its resonance saturates instead of just getting louder, so high **RESO**
+  growls and squelches rather than whistling;
+* near full **RESO** (above about 97 %) it **self-oscillates**: once a note
+  excites it, it keeps ringing as a sine at the cutoff frequency, which you
+  can play in tune by setting **KEYTRACK** to 100 %;
+* like the original, resonance thins the bass a little (Terranos gives some
+  back), and **DRIVE** pushes it into warm saturation.
+
+It's the natural choice for basses, acid lines and classic leads; try it in
+**Synced Wobble** or **Analog Brass**.
 
 ### 5.4 Amp
 
@@ -448,6 +463,24 @@ Change or add routes in the matrix rows **M1–M4** on the MOD page.
 | **POLY / MONO / LEGATO** | — | **Poly**: up to 16 notes at once. **Mono**: one note at a time, retriggering the envelopes on each key. **Legato**: one note; overlapping notes slide without retriggering envelopes (good for leads and basses) |
 | **GLIDE** | Off – 2 s | Portamento: pitch slides between notes. Works in all modes; most natural in Mono/Legato |
 | **BEND** | 0–24 semitones | Pitch-bend wheel range (default ±2) |
+| **1× · 2× · 4×** (header) | — | Oscillator **oversampling** (default 2×); see below |
+
+**Oversampling.** Warp modes and FM create harmonics above what the
+sample rate can hold. Played high, those fold back down as harsh, inharmonic
+tones (*aliasing*). With **2×** or **4×**, Terranos computes the oscillators at
+two or four times the sample rate and filters the result back down, removing
+most of it. It only does this when an engine uses a warp mode (BEND, SYNC,
+MIRR) or the FM type; plain wavetable and ANALOG engines are already
+alias-free and cost nothing extra.
+
+| Setting | Effect on a high note (C7) | CPU |
+|---|---|---|
+| **1×** | Off: aliasing from warp and FM is clearly audible on high notes | Lowest |
+| **2×** (default) | Removes 12–40 dB of it (FM is almost completely clean) | About 1.5–1.8× the oscillator cost |
+| **4×** | Removes another 3–8 dB | About 3× the oscillator cost |
+
+Use 4× for exposed, high leads; drop to 1× if you're short of CPU with big
+unison stacks.
 
 In Mono and Legato, Terranos remembers the keys you hold: release the top note
 and it returns to the previous one. Voice modes also apply to the
@@ -455,7 +488,13 @@ arpeggiator's notes; an arp in Legato with a little glide slides between
 steps.
 
 When all 16 poly voices are busy, a new note takes over the oldest voice,
-preferring voices that are already releasing.
+preferring voices that are already releasing. The old note fades out over
+4 ms before the new one starts, so voice stealing doesn't click.
+
+**Smooth controls.** Turning a knob, moving a macro or a MIDI controller,
+and loading a preset all glide over a few milliseconds instead of jumping, and
+modulation (envelopes, LFOs) moves the sound sample by sample. Fast filter
+sweeps stay smooth, without the stepped "zipper" sound.
 
 ### 5.8 Keyboard, wheels and output scope
 
@@ -1086,9 +1125,9 @@ read or change saved settings.
 | **A pedal or the mod wheel stopped working** | It was learned to a knob. Right-click that knob (hover shows the CC) → **Forget CC n** |
 | **Terranos opens with odd devices or size** | Quit, delete `~/.terranos/settings.json`, and start again |
 | **Stuck notes** | ⚙ → **Panic**, or load a preset |
-| **Crackles or dropouts** | Use a `--release` build. Lower **UNISON** on both engines or play fewer notes; seven-voice unison on both engines across 16 notes is the heaviest case |
+| **Crackles or dropouts** | Use a `--release` build. Set oversampling (VOICE panel) to **2×** or **1×**. Lower **UNISON** on both engines or play fewer notes; seven-voice unison on both engines across 16 notes, with warp or FM at 4×, is the heaviest case |
 | **Clicks on the 17th note** | All 16 voices are in use, so the oldest is being stolen; shorten the release or play fewer notes |
-| **Harsh high notes with warp** | Reduce **WARP** or use warp mode OFF for high parts. Very high FM AMT at high FM RATIO can also sound harsh on top notes |
+| **Harsh high notes with warp or FM** | Set oversampling (VOICE panel) to **2×** or **4×**. Hard **SYNC** stays a little gritty on the very top notes even at 4× (its sharp edges are hard to tame); reduce **WARP** there |
 | **Sound is squashed** | The output safety limiter is working; lower **VOLUME** or the engine levels |
 | **Saved presets missing** | They're in `~/.terranos/presets/` as `.json` files; check that the file is there and is valid JSON |
 
@@ -1110,7 +1149,7 @@ read or change saved settings.
 | ENV 3 | A 800 ms · D 1.5 s · S 50 % · R 1.2 s |
 | LFO 1 | sine, 0.8 Hz, retrigger on, sync off (1/4 when synced) |
 | LFO 2 | triangle, 5 Hz, retrigger on, sync off (1/4 when synced) |
-| Voice | poly, glide off, bend ±2 semitones |
+| Voice | poly, glide off, bend ±2 semitones, oversampling 2× |
 | Tempo | 120 BPM |
 | Arpeggiator | off · UP · 1/16 · 1 octave · gate 60 % · no swing · 16 steps, all on, full velocity · latch off |
 | FX | Delay and Reverb on; Drive, Chorus, Phaser off; delay sync off (1/8 D when synced) |
