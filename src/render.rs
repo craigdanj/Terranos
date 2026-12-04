@@ -416,6 +416,183 @@ mod tests {
         assert_eq!(other.cc_for_param(cut), Some(1));
     }
 
+    /// Render one held note through the engine with settings `set`, in 256-frame
+    /// blocks; `between(block)` can change parameters between blocks. Returns mono.
+    fn render_note(set: &[(&str, f32)], note: u8, blocks: usize, mut between: impl FnMut(usize, &Params)) -> Vec<f32> {
+        use crate::dsp::build_engine;
+        let bank = Arc::new(factory_bank().unwrap());
+        let params = Arc::new(Params::new(bank.tables.len()).unwrap());
+        for (id, v) in set {
+            params.by_id(id).unwrap_or_else(|| panic!("{id}")).set(*v).unwrap();
+        }
+        let shared = Arc::new(Shared::default());
+        let mut engine = build_engine(&params, &bank, &shared, None).unwrap();
+        engine.prepare(ProcessSpec { sample_rate: 48_000.0, max_block_frames: 256, channels: 2 }).unwrap();
+        let mut out = vec![];
+        for b in 0..blocks {
+            between(b, &params);
+            let mut buf = vec![0.0; 512];
+            let ev = if b == 0 { vec![Event { frame: 0, message: MidiMessage::NoteOn { channel: 0, note, velocity: 100 } }] } else { vec![] };
+            engine.process(&mut buf, &ev).unwrap();
+            out.extend(buf.chunks_exact(2).map(|f| f[0] + f[1]));
+        }
+        out
+    }
+
+    /// Share of energy (dB) that isn't at a harmonic of `f0`: aliasing.
+    fn inharmonic_db(x: &[f32], f0: f32) -> f32 {
+        use soniclaw::dsp::advanced::spectral::{Complex32, FftProcessor};
+        let n = 16_384;
+        let seg = &x[x.len() - n..];
+        // 4-term Blackman-Harris: sidelobes below −92 dB, so leakage doesn't pose as aliasing
+        let w = |i: usize| {
+            let t = std::f32::consts::TAU * i as f32 / n as f32;
+            0.35875 - 0.48829 * t.cos() + 0.14128 * (2.0 * t).cos() - 0.01168 * (3.0 * t).cos()
+        };
+        let mut buf: Vec<Complex32> = seg.iter().enumerate().map(|(i, v)| Complex32::new(v * w(i), 0.0)).collect();
+        FftProcessor::new(n).unwrap().forward(&mut buf).unwrap();
+        let bin_hz = 48_000.0 / n as f32;
+        let (mut harm, mut other) = (0.0f64, 0.0f64);
+        // the audible band (above 16 kHz, decimator transition bands aren't the point)
+        for (k, c) in buf.iter().enumerate().take(n / 2).skip(3) {
+            let f = k as f32 * bin_hz;
+            if f > 16_000.0 {
+                break;
+            }
+            let e = (c.re * c.re + c.im * c.im) as f64;
+            let h = (f / f0).round();
+            if h >= 1.0 && (f - h * f0).abs() <= 6.0 * bin_hz {
+                harm += e;
+            } else {
+                other += e;
+            }
+        }
+        (10.0 * (other / (harm + other)).log10()) as f32
+    }
+
+    #[test]
+    fn oversampling_removes_aliasing_from_warp_and_fm() {
+        let open = [("f1.cutoff", 20_000.0), ("f1.type", 1.0), ("fx.delay.on", 0.0), ("fx.reverb.on", 0.0), ("amp.s", 1.0)];
+        let f0 = 440.0 * 2f32.powf((96.0 - 69.0) / 12.0); // C7, 2093 Hz
+        for (name, extra) in [
+            ("SYNC warp", vec![("eng1.warp_mode", 2.0), ("eng1.warp", 0.6), ("eng1.pos", 0.66)]),
+            ("BEND warp", vec![("eng1.warp_mode", 1.0), ("eng1.warp", 0.8), ("eng1.pos", 0.66)]),
+            ("FM", vec![("eng1.type", ENG_FM as f32), ("eng1.fm_ratio", 4.0), ("eng1.warp", 0.7)]),
+        ] {
+            let at = |q: f32| {
+                let mut set: Vec<(&str, f32)> = open.to_vec();
+                set.extend(extra.iter().copied());
+                set.push(("voice.quality", q));
+                inharmonic_db(&render_note(&set, 96, 80, |_, _| {}), f0)
+            };
+            let (x1, x2, x4) = (at(0.0), at(1.0), at(2.0));
+            eprintln!("{name}: aliasing 1× {x1:.1} dB, 2× {x2:.1} dB, 4× {x4:.1} dB");
+            assert!(x2 < x1 - 10.0, "{name}: 2× should cut aliasing by >10 dB ({x1:.1} → {x2:.1})");
+            assert!(x4 < x2 - 2.0, "{name}: 4× should be cleaner still ({x2:.1} → {x4:.1})");
+        }
+        // plain wavetables don't need it: oversampling isn't used, and they're clean
+        let plain = inharmonic_db(&render_note(&[("f1.cutoff", 20_000.0), ("f1.type", 1.0), ("fx.delay.on", 0.0), ("fx.reverb.on", 0.0), ("eng1.pos", 0.66)], 96, 80, |_, _| {}), f0);
+        // (what's left is table interpolation error, not aliasing from warp/FM)
+        assert!(plain < -50.0, "band-limited table: {plain:.1} dB");
+    }
+
+    #[test]
+    fn knob_jumps_glide_instead_of_stepping() {
+        // a 1 kHz sine with LEVEL jumping 0.1 → 1.0 between blocks: the level
+        // should rise over several milliseconds, not in one step
+        let set = [("eng1.pos", 0.0), ("eng1.level", 0.1), ("f1.cutoff", 20_000.0), ("fx.delay.on", 0.0), ("fx.reverb.on", 0.0), ("amp.s", 1.0), ("amp.a", 0.001)];
+        let x = render_note(&set, 84, 40, |b, p| {
+            if b == 20 {
+                p.eng[0].level.set(1.0).unwrap();
+            }
+        });
+        // peak per 1 kHz cycle (≈46 samples)
+        let peaks: Vec<f32> = x[20 * 256 - 46 * 4..].chunks(46).map(|c| c.iter().fold(0.0f32, |m, v| m.max(v.abs()))).collect();
+        let (lo, hi) = (peaks[1], *peaks.last().unwrap());
+        assert!(hi > lo * 8.0, "level rose {lo} → {hi}");
+        // the biggest rise in one cycle, as a share of the whole change (a step = 100%)
+        let max_step = peaks.windows(2).map(|w| (w[1] - w[0]) / (hi - lo)).fold(0.0f32, f32::max);
+        assert!(max_step < 0.2, "no cycle-to-cycle jump: biggest step {:.0}% of the change", max_step * 100.0);
+        let t90 = peaks.iter().position(|p| *p > lo + 0.9 * (hi - lo)).unwrap() as f32 * 46.0 / 48.0;
+        assert!(t90 > 8.0, "glides over ~10–20 ms, reached 90% after {t90:.1} ms");
+
+        // a cutoff jump 150 Hz → 12 kHz on a 1 kHz tone through LP24
+        let set = [("eng1.pos", 0.0), ("f1.cutoff", 150.0), ("fx.delay.on", 0.0), ("fx.reverb.on", 0.0), ("amp.s", 1.0), ("amp.a", 0.001)];
+        let x = render_note(&set, 84, 40, |b, p| {
+            if b == 20 {
+                p.filt[0].cutoff.set(12_000.0).unwrap();
+            }
+        });
+        let peaks: Vec<f32> = x[20 * 256..].chunks(46).map(|c| c.iter().fold(0.0f32, |m, v| m.max(v.abs()))).collect();
+        let hi = *peaks.last().unwrap();
+        let t10 = peaks.iter().position(|p| *p > 0.1 * hi).unwrap();
+        let t90 = peaks.iter().position(|p| *p > 0.9 * hi).unwrap();
+        assert!(t90 > t10 + 2, "cutoff sweeps over several cycles (10%→90% in {} cycles)", t90 - t10);
+        assert!(x.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn stolen_voices_fade_instead_of_clicking() {
+        use crate::dsp::build_engine;
+        let bank = Arc::new(factory_bank().unwrap());
+        let params = Arc::new(Params::new(bank.tables.len()).unwrap());
+        // low sines only: smooth signal, so any click stands out
+        for (id, v) in [("eng1.pos", 0.0), ("fx.delay.on", 0.0), ("fx.reverb.on", 0.0), ("amp.s", 1.0), ("amp.a", 0.02), ("amp.velocity", 1.0), ("f1.cutoff", 20_000.0)] {
+            params.by_id(id).unwrap().set(v).unwrap();
+        }
+        let shared = Arc::new(Shared::default());
+        let mut engine = build_engine(&params, &bank, &shared, None).unwrap();
+        engine.prepare(ProcessSpec { sample_rate: 48_000.0, max_block_frames: 256, channels: 2 }).unwrap();
+        let on = |n: u8, v: u8| Event { frame: 0, message: MidiMessage::NoteOn { channel: 0, note: n, velocity: v } };
+        let mut out = vec![];
+        let mut steal_at = 0;
+        for b in 0..60 {
+            let ev: Vec<Event> = match b {
+                0 => (24..40).map(|n| on(n, 127)).collect(), // 16 voices, full velocity
+                30 => {
+                    steal_at = out.len();
+                    vec![on(41, 20)] // the 17th note steals the oldest
+                }
+                _ => vec![],
+            };
+            let mut buf = vec![0.0; 512];
+            engine.process(&mut buf, &ev).unwrap();
+            out.extend(buf.chunks_exact(2).map(|f| f[0]));
+        }
+        let d2 = |a: &[f32]| a.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max);
+        let before = d2(&out[steal_at - 2000..steal_at]);
+        let around = d2(&out[steal_at..steal_at + 2000]);
+        assert!(around < before * 3.0, "no click at the steal: curvature {around:.2e} vs {before:.2e} before");
+        assert_eq!(shared.voices(), 16);
+    }
+
+    #[test]
+    fn fm_at_one_to_one_has_no_dc_offset() {
+        // carrier and modulator at the same frequency put a sideband at 0 Hz
+        let set = [("eng1.type", ENG_FM as f32), ("eng1.fm_ratio", 2.0), ("eng1.warp", 0.3), ("fx.delay.on", 0.0), ("fx.reverb.on", 0.0), ("amp.s", 1.0)];
+        let x = render_note(&set, 60, 200, |_, _| {});
+        let tail = &x[x.len() / 2..];
+        let dc = tail.iter().sum::<f32>() / tail.len() as f32;
+        let rms = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len() as f32).sqrt();
+        assert!(dc.abs() < rms * 0.01, "DC {dc:.4} vs RMS {rms:.3}");
+    }
+
+    #[test]
+    fn ladder_filter_plays_cleanly_in_the_engine() {
+        let set = [("f1.type", 5.0), ("f1.cutoff", 600.0), ("f1.res", 0.95), ("f1.drive", 0.5), ("eng1.pos", 0.66), ("lfo1.rate", 6.0)];
+        let mut x = render_note(&set, 48, 60, |_, _| {});
+        // and with the cutoff swept hard by an LFO
+        let mut sweep = render_note(&set, 48, 60, |b, p| {
+            if b == 0 {
+                p.amount(SRC_LFO1, D_CUT[0]).set(1.0).unwrap();
+            }
+        });
+        x.append(&mut sweep);
+        assert!(x.iter().all(|v| v.is_finite() && v.abs() < 1.5));
+        let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        assert!(rms > 0.02, "audible: {rms}");
+    }
+
     #[test]
     fn modulation_matrix_changes_output() {
         let bank = Arc::new(factory_bank().unwrap());

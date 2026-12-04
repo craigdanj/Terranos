@@ -2,7 +2,10 @@
 //! oscillators each) + noise → 2 filters → amp, with a 13 × 14 modulation matrix.
 //!
 //! Real-time rules: nothing here allocates, locks or does I/O in `process`.
-//! Parameters are read once per block; modulation is evaluated every 32 frames.
+//! Parameters are read once per block and smoothed (≈8 ms) so knob moves glide;
+//! modulation is evaluated every 32 frames and every control value is ramped
+//! sample by sample between those points, so nothing steps ("zipper" noise).
+//! Oscillators run 2× or 4× oversampled when an engine warps or does FM.
 
 use super::arp::{Arp, ArpCfg, ArpEvent};
 use super::parts::*;
@@ -19,6 +22,10 @@ pub const VOICES: usize = 16;
 const FM_DEPTH: f32 = 8.0;
 const UNISON: usize = 7;
 const SUB: usize = 32;
+/// Knob smoothing time constant (seconds).
+const SMOOTH_S: f32 = 0.008;
+/// A stolen voice fades out over this long before the new note starts.
+const STEAL_FADE_S: f32 = 0.004;
 
 /// Everything read from the parameters once per block.
 #[derive(Clone, Copy, Default)]
@@ -56,6 +63,136 @@ struct Cfg {
     glide: f32,
     bend_range: f32,
     arp: ArpCfg,
+    /// Oversampling choice: 0 = off, 1 = 2×, 2 = 4×.
+    quality: usize,
+}
+
+/// Knob values that glide instead of jumping (cutoff in octaves).
+#[derive(Clone, Copy, Default)]
+struct Smooth {
+    pos: [f32; 2],
+    level: [f32; 2],
+    pan: [f32; 2],
+    warp: [f32; 2],
+    fine: [f32; 2],
+    detune: [f32; 2],
+    spread: [f32; 2],
+    cut_oct: [f32; 2],
+    res: [f32; 2],
+    drive: [f32; 2],
+    noise: f32,
+    macros: [f32; 4],
+    ready: bool,
+}
+
+impl Smooth {
+    /// Move toward `c` by `k` (0..1), then write the smoothed values back into `c`.
+    fn apply(&mut self, c: &mut Cfg, k: f32) {
+        let k = if self.ready { k } else { 1.0 };
+        self.ready = true;
+        let go = |s: &mut f32, t: f32| *s += (t - *s) * k;
+        for e in 0..2 {
+            go(&mut self.pos[e], c.pos[e]);
+            go(&mut self.level[e], c.level[e]);
+            go(&mut self.pan[e], c.pan[e]);
+            go(&mut self.warp[e], c.warp[e]);
+            go(&mut self.fine[e], c.fine[e]);
+            go(&mut self.detune[e], c.detune[e]);
+            go(&mut self.spread[e], c.spread[e]);
+            go(&mut self.cut_oct[e], c.f_cut[e].max(1.0).log2());
+            go(&mut self.res[e], c.f_res[e]);
+            go(&mut self.drive[e], c.f_drive[e]);
+            c.pos[e] = self.pos[e];
+            c.level[e] = self.level[e];
+            c.pan[e] = self.pan[e];
+            c.warp[e] = self.warp[e];
+            c.fine[e] = self.fine[e];
+            c.detune[e] = self.detune[e];
+            c.spread[e] = self.spread[e];
+            c.f_cut[e] = self.cut_oct[e].exp2();
+            c.f_res[e] = self.res[e];
+            c.f_drive[e] = self.drive[e];
+        }
+        go(&mut self.noise, c.noise);
+        c.noise = self.noise;
+        for i in 0..4 {
+            go(&mut self.macros[i], c.macros[i]);
+            c.macros[i] = self.macros[i];
+        }
+    }
+}
+
+/// A voice's control values at the end of its last sub-block; the next one
+/// ramps from these to its new values, one step per sample.
+#[derive(Clone, Copy, Default)]
+struct Ctl {
+    inc: [[f32; UNISON]; 2],
+    minc: [[f32; UNISON]; 2],
+    gl: [[f32; UNISON]; 2],
+    gr: [[f32; UNISON]; 2],
+    pos: [f32; 2],
+    warp: [f32; 2],
+    /// Filter pre-warp (tan) gain, resonance and drive.
+    g: [f32; 2],
+    res: [f32; 2],
+    drive: [f32; 2],
+    gain: f32,
+    pl: f32,
+    pr: f32,
+}
+
+impl Ctl {
+    /// Per-sample step from `self` to `to` over `n` samples.
+    fn delta(&self, to: &Ctl, n: usize, nu: [usize; 2]) -> Ctl {
+        let k = 1.0 / n as f32;
+        let mut d = Ctl::default();
+        for e in 0..2 {
+            for u in 0..nu[e] {
+                d.inc[e][u] = (to.inc[e][u] - self.inc[e][u]) * k;
+                d.minc[e][u] = (to.minc[e][u] - self.minc[e][u]) * k;
+                d.gl[e][u] = (to.gl[e][u] - self.gl[e][u]) * k;
+                d.gr[e][u] = (to.gr[e][u] - self.gr[e][u]) * k;
+            }
+            d.pos[e] = (to.pos[e] - self.pos[e]) * k;
+            d.warp[e] = (to.warp[e] - self.warp[e]) * k;
+            d.g[e] = (to.g[e] - self.g[e]) * k;
+            d.res[e] = (to.res[e] - self.res[e]) * k;
+            d.drive[e] = (to.drive[e] - self.drive[e]) * k;
+        }
+        d.gain = (to.gain - self.gain) * k;
+        d.pl = (to.pl - self.pl) * k;
+        d.pr = (to.pr - self.pr) * k;
+        d
+    }
+
+    #[inline]
+    fn step(&mut self, d: &Ctl, nu: [usize; 2]) {
+        for e in 0..2 {
+            for u in 0..nu[e] {
+                self.inc[e][u] += d.inc[e][u];
+                self.minc[e][u] += d.minc[e][u];
+                self.gl[e][u] += d.gl[e][u];
+                self.gr[e][u] += d.gr[e][u];
+            }
+            self.pos[e] += d.pos[e];
+            self.warp[e] += d.warp[e];
+            self.g[e] += d.g[e];
+            self.res[e] += d.res[e];
+            self.drive[e] += d.drive[e];
+        }
+        self.gain += d.gain;
+        self.pl += d.pl;
+        self.pr += d.pr;
+    }
+}
+
+/// A note waiting for its (stolen) voice to fade out.
+#[derive(Clone, Copy)]
+struct Pending {
+    note: u8,
+    velocity: f32,
+    /// The key was released before the note could start.
+    released: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +216,21 @@ struct Voice {
     filters: [[Filter; 2]; 2],
     rng: Rng,
     mods: [f32; ND],
+    /// Control values at the end of the last sub-block (see [`Ctl`]).
+    ctl: Ctl,
+    /// `ctl` holds real values (false right after a note starts: no ramp from junk).
+    ctl_ready: bool,
+    /// Unison counts `ctl` was computed for.
+    ctl_nu: [usize; 2],
+    /// Oversampling factor in use (1, 2 or 4) and the decimators (L, R).
+    os: usize,
+    dec: [Decimator; 2],
+    /// Steal fade: 1 = normal, ramps to 0, then `pending` starts.
+    fade: f32,
+    pending: Option<Pending>,
+    /// DC blocker on the oscillator sum, per channel: (last input, last output).
+    /// FM at some ratios (1:1, 1:2…) puts a sideband at 0 Hz.
+    dc: [[f32; 2]; 2],
 }
 
 impl Default for Voice {
@@ -102,19 +254,16 @@ impl Default for Voice {
             filters: [[Filter::default(); 2]; 2],
             rng: Rng(0x1234_5678),
             mods: [0.0; ND],
+            ctl: Ctl::default(),
+            ctl_ready: false,
+            ctl_nu: [0; 2],
+            os: 1,
+            dec: [Decimator::default(); 2],
+            fade: 1.0,
+            pending: None,
+            dc: [[0.0; 2]; 2],
         }
     }
-}
-
-/// Per-oscillator control computed per sub-block.
-#[derive(Clone, Copy, Default)]
-struct Osc {
-    inc: f32,
-    minc: f32,
-    sync: f32,
-    level: usize,
-    gl: f32,
-    gr: f32,
 }
 
 pub struct TerranosSynth {
@@ -140,6 +289,10 @@ pub struct TerranosSynth {
     /// Tempo for this block, and whether the host's transport is rolling.
     bpm: f32,
     host_running: bool,
+    smooth: Smooth,
+    hb: HalfbandCoefs,
+    /// Per-sample decrement of a steal fade.
+    fade_step: f32,
 }
 
 impl TerranosSynth {
@@ -166,6 +319,9 @@ impl TerranosSynth {
             latch_was_on: false,
             bpm: 120.0,
             host_running: false,
+            smooth: Smooth::default(),
+            hb: HalfbandCoefs::new(),
+            fade_step: 1.0 / (STEAL_FADE_S * 48_000.0),
         }
     }
 
@@ -208,7 +364,7 @@ impl TerranosSynth {
             c.kind[e] = idx(&ep.kind).min(2);
             c.ratio[e] = FM_RATIOS[idx(&ep.ratio).min(FM_RATIOS.len() - 1)];
             let fp = &p.filt[e];
-            c.f_kind[e] = idx(&fp.kind).min(4);
+            c.f_kind[e] = idx(&fp.kind).min(LADDER);
             c.f_cut[e] = fp.cutoff.get();
             c.f_res[e] = fp.res.get();
             c.f_drive[e] = fp.drive.get();
@@ -240,6 +396,7 @@ impl TerranosSynth {
         c.glide = p.glide.get();
         c.bend_range = p.bend.get();
         c.arp = ArpCfg::read(&p.arp);
+        c.quality = idx(&p.quality).min(2);
         // UI wheel and hardware CC1 share one value; the UI wins when it moves
         let w = p.wheel.get();
         if (w - self.wheel).abs() > 1e-4 {
@@ -266,6 +423,18 @@ impl TerranosSynth {
             voice.pitch = note as f32;
         }
         voice.age = self.clock;
+        voice.fade = 1.0;
+        voice.pending = None;
+        if !was_active {
+            // nothing carried over from whatever this voice played before: no
+            // ramps, no decimator history, and envelopes start from silence
+            // (a stolen voice faded out, but its envelope levels didn't)
+            voice.ctl_ready = false;
+            voice.dec = [Decimator::default(); 2];
+            voice.amp = Env::default();
+            voice.env = [Env::default(); 2];
+            voice.dc = [[0.0; 2]; 2];
+        }
         if !legato {
             voice.velocity = velocity;
             voice.random = (self.seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
@@ -293,16 +462,28 @@ impl TerranosSynth {
     fn note_on(&mut self, note: u8, vel: u8) {
         let velocity = vel as f32 / 127.0;
         if self.cfg.mode == 0 {
-            // poly: free voice, else steal the oldest (released voices first)
-            let v = (0..VOICES)
-                .find(|&i| !self.voices[i].active)
-                .or_else(|| {
-                    (0..VOICES)
-                        .filter(|&i| !self.voices[i].gate)
-                        .min_by_key(|&i| self.voices[i].age)
-                })
-                .unwrap_or_else(|| (0..VOICES).min_by_key(|&i| self.voices[i].age).unwrap_or(0));
-            self.start_voice(v, note, velocity, false);
+            // poly: a free voice, else steal the oldest (released voices first,
+            // and not one that's already fading out for another note)
+            let vs = &self.voices;
+            let free = (0..VOICES).find(|&i| !vs[i].active);
+            let victim = || {
+                (0..VOICES)
+                    .filter(|&i| vs[i].pending.is_none() && !vs[i].gate)
+                    .min_by_key(|&i| vs[i].age)
+                    .or_else(|| (0..VOICES).filter(|&i| vs[i].pending.is_none()).min_by_key(|&i| vs[i].age))
+                    .unwrap_or_else(|| (0..VOICES).min_by_key(|&i| vs[i].age).unwrap_or(0))
+            };
+            match free {
+                Some(v) => self.start_voice(v, note, velocity, false),
+                None => {
+                    // fade the stolen voice out (a few ms), then start the note: no click
+                    let v = victim();
+                    self.clock += 1;
+                    let voice = &mut self.voices[v];
+                    voice.age = self.clock;
+                    voice.pending = Some(Pending { note, velocity, released: false });
+                }
+            }
         } else {
             if self.held_n < self.held.len() {
                 self.held[self.held_n] = note;
@@ -330,6 +511,11 @@ impl TerranosSynth {
             }
         }
         for v in &mut self.voices {
+            if let Some(p) = v.pending.as_mut() {
+                if p.note == note {
+                    p.released = true;
+                }
+            }
             if v.active && v.gate && v.note == note {
                 if self.sustain {
                     v.sustained = true;
@@ -347,6 +533,7 @@ impl TerranosSynth {
     fn release_all(&mut self) {
         self.held_n = 0;
         for v in &mut self.voices {
+            v.pending = None;
             v.gate = false;
             v.sustained = false;
             v.amp.gate_off();
@@ -487,8 +674,12 @@ impl TerranosSynth {
             return;
         }
         let sr = self.sr;
-        let c = self.cfg;
+        // knob values glide toward their targets (≈8 ms)
+        let mut c = self.cfg;
+        self.smooth.apply(&mut c, 1.0 - (-(n as f32) / (SMOOTH_S * sr)).exp());
         let bank = &*self.bank;
+        let hb = &self.hb;
+        let fade_step = self.fade_step;
         let amp_c = EnvCoefs::new(c.amp[0], c.amp[1], c.amp[2], c.amp[3], sr);
         let env_c = [
             EnvCoefs::new(c.env[0][0], c.env[0][1], c.env[0][2], c.env[0][3], sr),
@@ -500,6 +691,13 @@ impl TerranosSynth {
         }
         let bend = self.bend * c.bend_range;
         let globals = [self.wheel, self.after];
+        // oversample only engines that make harmonics the wavetables can't
+        // band-limit: warp modes and FM
+        let needs_os = (0..2).any(|e| c.eng_on[e] && (c.kind[e] == ENG_FM || (c.kind[e] == ENG_WAVE && c.warp_mode[e] != 0)));
+        let os = if needs_os { [1, 2, 4][c.quality.min(2)] } else { 1 };
+        let os_inv = 1.0 / os as f32;
+        let dc_r = 1.0 - std::f32::consts::TAU * 5.0 / sr;
+        let nu = [c.unison[0], c.unison[1]];
         for vi in 0..VOICES {
             let v = &mut self.voices[vi];
             if !v.active {
@@ -546,161 +744,193 @@ impl TerranosSynth {
             } else {
                 v.pitch = v.target;
             }
-            // oscillators
-            let mut osc = [[Osc::default(); UNISON]; 2];
-            let mut pos = [0.0f32; 2];
+            // --- this sub-block's target control values
+            let mut to = Ctl::default();
+            let mut mip = [[0usize; UNISON]; 2];
             let mut lvl = [0.0f32; 2];
-            let mut warp = [0.0f32; 2];
-            let detune = (c.detune[0] + m[D_DETUNE]).clamp(0.0, 1.0);
             for e in 0..2 {
                 if !c.eng_on[e] {
                     continue;
                 }
-                pos[e] = (c.pos[e] + m[D_POS[e]]).clamp(0.0, 1.0);
+                to.pos[e] = (c.pos[e] + m[D_POS[e]]).clamp(0.0, 1.0);
                 lvl[e] = (c.level[e] + m[D_LEVEL[e]]).clamp(0.0, 1.0);
-                warp[e] = (c.warp[e] + m[D_WARP[e]]).clamp(0.0, 1.0);
-                let det = if e == 0 {
-                    detune
-                } else {
-                    (c.detune[1] + m[D_DETUNE]).clamp(0.0, 1.0)
-                };
+                to.warp[e] = (c.warp[e] + m[D_WARP[e]]).clamp(0.0, 1.0);
+                let det = (c.detune[e] + m[D_DETUNE]).clamp(0.0, 1.0);
                 let base = v.pitch + c.coarse[e] + c.fine[e] * 0.01 + m[D_PITCH[e]] + bend;
-                let nu = c.unison[e];
-                let sync = if c.kind[e] == ENG_WAVE && c.warp_mode[e] == 2 {
-                    1.0 + warp[e] * 7.0
-                } else {
-                    1.0
-                };
+                let sync = if c.kind[e] == ENG_WAVE && c.warp_mode[e] == 2 { 1.0 + to.warp[e] * 7.0 } else { 1.0 };
                 // FM: the modulator's sidebands widen the spectrum; pick a mip level that covers them
-                let fm_bw = if c.kind[e] == ENG_FM {
-                    1.0 + c.ratio[e] * (1.0 + warp[e] * FM_DEPTH)
-                } else {
-                    1.0
-                };
-                for u in 0..nu {
-                    let spread = if nu > 1 {
-                        u as f32 / (nu - 1) as f32 * 2.0 - 1.0
-                    } else {
-                        0.0
-                    };
+                let fm_bw = if c.kind[e] == ENG_FM { 1.0 + c.ratio[e] * (1.0 + to.warp[e] * FM_DEPTH) } else { 1.0 };
+                let n_u = nu[e];
+                for u in 0..n_u {
+                    let spread = if n_u > 1 { u as f32 / (n_u - 1) as f32 * 2.0 - 1.0 } else { 0.0 };
                     let hz = 440.0 * ((base + spread * det * 0.6 - 69.0) / 12.0).exp2();
                     let pan = (c.pan[e] + spread * c.spread[e]).clamp(-1.0, 1.0);
                     let a = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-                    let g = lvl[e] / (nu as f32).sqrt();
-                    let inc = hz / sr;
-                    osc[e][u] = Osc {
-                        inc,
-                        minc: inc * c.ratio[e],
-                        sync,
-                        level: bank.level_for(hz * sync * fm_bw, sr),
-                        gl: a.cos() * g,
-                        gr: a.sin() * g,
-                    };
+                    let g = lvl[e] / (n_u as f32).sqrt();
+                    // phase increments are per oversampled step
+                    let inc = hz / sr * os_inv;
+                    to.inc[e][u] = inc;
+                    to.minc[e][u] = inc * c.ratio[e];
+                    to.gl[e][u] = a.cos() * g;
+                    to.gr[e][u] = a.sin() * g;
+                    // the oversampled rate keeps more of each table's harmonics
+                    mip[e][u] = bank.level_for(hz * sync * fm_bw, sr * os as f32);
                 }
             }
-            // filters
             let key = v.pitch - 60.0;
-            let fc = |f: usize, d: usize| {
-                let oct = m[D_CUT[d]] + c.f_key[f] * key / 12.0;
-                (c.f_cut[f] * oct.exp2()).clamp(20.0, 20_000.0)
-            };
-            let f1 = FilterCoef::new(
-                c.f_kind[0],
-                fc(0, 0),
-                (c.f_res[0] + m[D_RES]).clamp(0.0, 1.0),
-                c.f_drive[0],
-                sr,
-            );
-            let f2 = FilterCoef::new(c.f_kind[1], fc(1, 1), c.f_res[1], c.f_drive[1], sr);
+            for f in 0..2 {
+                let oct = m[D_CUT[f]] + c.f_key[f] * key / 12.0;
+                to.g[f] = prewarp((c.f_cut[f] * oct.exp2()).clamp(20.0, 20_000.0), sr);
+                to.drive[f] = c.f_drive[f];
+            }
+            to.res[0] = (c.f_res[0] + m[D_RES]).clamp(0.0, 1.0);
+            to.res[1] = c.f_res[1];
             let vel_gain = 1.0 - c.velocity + c.velocity * v.velocity;
-            let amp_mod = (1.0 + m[D_AMP]).clamp(0.0, 2.0);
+            to.gain = vel_gain * (1.0 + m[D_AMP]).clamp(0.0, 2.0) * 0.55;
             let pan = m[D_PAN].clamp(-1.0, 1.0);
-            let (pl, pr) = {
-                let a = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-                (
-                    a.cos() * std::f32::consts::SQRT_2,
-                    a.sin() * std::f32::consts::SQRT_2,
-                )
-            };
+            let pa = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+            to.pl = pa.cos() * std::f32::consts::SQRT_2;
+            to.pr = pa.sin() * std::f32::consts::SQRT_2;
+            // ramp from last sub-block's values (not on a fresh note, or when the
+            // unison count changed and old per-oscillator values don't exist)
+            if !v.ctl_ready || v.ctl_nu != nu {
+                v.ctl = to;
+                v.ctl_ready = true;
+                v.ctl_nu = nu;
+            }
+            if v.os != os {
+                v.os = os;
+                v.dec = [Decimator::default(); 2];
+            }
+            let d = v.ctl.delta(&to, n, nu);
+            let mut k = v.ctl;
             // --- audio rate
             for frame in out.chunks_exact_mut(ch) {
-                let (mut l, mut r) = (0.0f32, 0.0f32);
-                for e in 0..2 {
-                    if !c.eng_on[e] || lvl[e] <= 0.0 {
-                        continue;
-                    }
-                    let mode = c.warp_mode[e];
-                    let w = warp[e];
-                    let kind = c.kind[e];
-                    for u in 0..c.unison[e] {
-                        let o = &osc[e][u];
-                        let mut ph = v.phases[e][u] + o.inc;
-                        if ph >= 1.0 {
-                            ph -= 1.0;
+                k.step(&d, nu);
+                let mut sub_l = [0.0f32; 4];
+                let mut sub_r = [0.0f32; 4];
+                for o in 0..os {
+                    let (mut l, mut r) = (0.0f32, 0.0f32);
+                    for e in 0..2 {
+                        if !c.eng_on[e] || lvl[e] <= 0.0 {
+                            continue;
                         }
-                        v.phases[e][u] = ph;
-                        let s = match kind {
-                            ENG_ANALOG => analog(ph, o.inc, pos[e], 0.5 - w * 0.45),
-                            ENG_FM => {
-                                let mut mp = v.mphases[e][u] + o.minc;
-                                if mp >= 1.0 {
-                                    mp -= mp.floor();
-                                }
-                                v.mphases[e][u] = mp;
-                                let pm =
-                                    fast_sin(mp) * w * FM_DEPTH * (1.0 / std::f32::consts::TAU);
-                                let x = ph + pm;
-                                bank.read(c.table[e], x - x.floor(), pos[e], o.level)
+                        let mode = c.warp_mode[e];
+                        let w = k.warp[e];
+                        let pos = k.pos[e];
+                        let kind = c.kind[e];
+                        let sync = 1.0 + w * 7.0;
+                        for u in 0..nu[e] {
+                            let inc = k.inc[e][u];
+                            let mut ph = v.phases[e][u] + inc;
+                            if ph >= 1.0 {
+                                ph -= 1.0;
                             }
-                            _ => {
-                                let x = match mode {
-                                    1 => ph.powf(1.0 + w * 3.0),
-                                    2 => (ph * o.sync).fract(),
-                                    3 => {
-                                        let mir = if ph < 0.5 { ph * 2.0 } else { 2.0 - ph * 2.0 };
-                                        ph + (mir * 0.5 - ph) * w
+                            v.phases[e][u] = ph;
+                            let s = match kind {
+                                ENG_ANALOG => analog(ph, inc, pos, 0.5 - w * 0.45),
+                                ENG_FM => {
+                                    let mut mp = v.mphases[e][u] + k.minc[e][u];
+                                    if mp >= 1.0 {
+                                        mp -= mp.floor();
                                     }
-                                    _ => ph,
-                                };
-                                bank.read(c.table[e], x, pos[e], o.level)
-                            }
-                        };
-                        l += s * o.gl;
-                        r += s * o.gr;
+                                    v.mphases[e][u] = mp;
+                                    let pm = fast_sin(mp) * w * FM_DEPTH * (1.0 / std::f32::consts::TAU);
+                                    let x = ph + pm;
+                                    bank.read(c.table[e], x - x.floor(), pos, mip[e][u])
+                                }
+                                _ => {
+                                    let x = match mode {
+                                        1 => ph.powf(1.0 + w * 3.0),
+                                        2 => (ph * sync).fract(),
+                                        3 => {
+                                            let mir = if ph < 0.5 { ph * 2.0 } else { 2.0 - ph * 2.0 };
+                                            ph + (mir * 0.5 - ph) * w
+                                        }
+                                        _ => ph,
+                                    };
+                                    bank.read(c.table[e], x, pos, mip[e][u])
+                                }
+                            };
+                            l += s * k.gl[e][u];
+                            r += s * k.gr[e][u];
+                        }
                     }
+                    sub_l[o] = l;
+                    sub_r[o] = r;
                 }
+                let (l0, r0) = if os > 1 {
+                    (v.dec[0].process(hb, &sub_l[..os]), v.dec[1].process(hb, &sub_r[..os]))
+                } else {
+                    (sub_l[0], sub_r[0])
+                };
+                // DC blocker (≈5 Hz one-pole high-pass)
+                let mut dcb = |j: usize, x: f32| {
+                    let y = x - v.dc[j][0] + dc_r * v.dc[j][1];
+                    v.dc[j] = [x, y];
+                    y
+                };
+                let (mut l, mut r) = (dcb(0, l0), dcb(1, r0));
                 if c.noise > 0.0 {
                     let nz = v.rng.next_f32() * c.noise * 0.5;
                     l += nz;
                     r += nz;
                 }
+                // filters: coefficients follow the ramped cutoff every sample
+                let f1 = FilterCoef::from_g(c.f_kind[0], k.g[0], k.res[0], k.drive[0]);
+                let f2 = if c.routing != 2 { FilterCoef::from_g(c.f_kind[1], k.g[1], k.res[1], k.drive[1]) } else { f1 };
                 let mut ys = [l, r];
-                for (k, y) in ys.iter_mut().enumerate() {
+                for (j, y) in ys.iter_mut().enumerate() {
                     let x = *y;
                     *y = match c.routing {
                         0 => {
-                            let a = v.filters[0][k].process(&f1, x);
-                            v.filters[1][k].process(&f2, a)
+                            let a = v.filters[0][j].process(&f1, x);
+                            v.filters[1][j].process(&f2, a)
                         }
-                        1 => {
-                            0.5 * (v.filters[0][k].process(&f1, x)
-                                + v.filters[1][k].process(&f2, x))
-                        }
-                        _ => v.filters[0][k].process(&f1, x),
+                        1 => 0.5 * (v.filters[0][j].process(&f1, x) + v.filters[1][j].process(&f2, x)),
+                        _ => v.filters[0][j].process(&f1, x),
                     };
                 }
-                let a = v.amp.next(&amp_c) * vel_gain * amp_mod * 0.55;
+                let mut a = v.amp.next(&amp_c) * k.gain;
                 v.env[0].next(&env_c[0]);
                 v.env[1].next(&env_c[1]);
+                if v.pending.is_some() {
+                    // stolen: fade out before the new note takes over, on a
+                    // raised-cosine curve (no corner at either end, so no tick)
+                    a *= 0.5 - 0.5 * (std::f32::consts::PI * v.fade).cos();
+                    v.fade = (v.fade - fade_step).max(0.0);
+                }
                 if ch == 1 {
                     frame[0] += (ys[0] + ys[1]) * 0.5 * a;
                 } else {
-                    frame[0] += ys[0] * a * pl;
-                    frame[1] += ys[1] * a * pr;
+                    frame[0] += ys[0] * a * k.pl;
+                    frame[1] += ys[1] * a * k.pr;
                 }
             }
-            if v.amp.is_idle() {
+            v.ctl = to;
+            if v.amp.is_idle() && v.pending.is_none() {
                 v.active = false;
+            }
+        }
+        // stolen voices that have faded out start their new notes
+        for vi in 0..VOICES {
+            let ready = self.voices[vi].pending.filter(|_| self.voices[vi].fade <= 0.0 || self.voices[vi].amp.is_idle());
+            if let Some(p) = ready {
+                self.voices[vi].active = false;
+                self.start_voice(vi, p.note, p.velocity, false);
+                if p.released {
+                    let sustain = self.sustain;
+                    let v = &mut self.voices[vi];
+                    if sustain {
+                        v.sustained = true;
+                    } else {
+                        v.gate = false;
+                        v.amp.gate_off();
+                        for e in &mut v.env {
+                            e.gate_off();
+                        }
+                    }
+                }
             }
         }
     }
@@ -715,6 +945,7 @@ impl AudioProcessor for TerranosSynth {
             return Err(Error::InvalidSpec);
         }
         self.sr = spec.sample_rate as f32;
+        self.fade_step = 1.0 / (STEAL_FADE_S * self.sr);
         self.reset();
         Ok(())
     }
@@ -726,6 +957,7 @@ impl AudioProcessor for TerranosSynth {
         self.held_n = 0;
         self.sustain = false;
         self.arp = Arp::default();
+        self.smooth = Smooth::default();
     }
 
     fn process(&mut self, buffer: &mut AudioBuffer<'_>, context: &ProcessContext<'_>) {

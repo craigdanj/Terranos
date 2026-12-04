@@ -56,7 +56,9 @@ pub const DEST_SCALE: [f32; ND] = [
 ];
 
 pub const WARP_MODES: [&str; 4] = ["OFF", "BEND", "SYNC", "MIRR"];
-pub const FILTER_TYPES: [&str; 5] = ["LP24", "LP12", "BP", "HP", "NOTCH"];
+pub const FILTER_TYPES: [&str; 6] = ["LP24", "LP12", "BP", "HP", "NOTCH", "LADDER"];
+/// Oscillator oversampling choices (used only when an engine warps or does FM).
+pub const QUALITY: [&str; 3] = ["1×", "2×", "4×"];
 pub const ROUTINGS: [&str; 3] = ["SERIAL", "PARALLEL", "F1 ONLY"];
 pub const LFO_SHAPES: [&str; 6] = ["SIN", "TRI", "SAW", "RMP", "SQR", "S&H"];
 pub const VOICE_MODES: [&str; 3] = ["POLY", "MONO", "LEGATO"];
@@ -202,6 +204,8 @@ pub struct Params {
     pub mode: P,
     pub glide: P,
     pub bend: P,
+    /// Oscillator oversampling: 0 = off, 1 = 2×, 2 = 4×.
+    pub quality: P,
     pub volume: P,
     pub wheel: P,
     pub fx_on: [P; 5],
@@ -281,7 +285,7 @@ impl Params {
             |a: &mut Vec<P>, i: usize, kind: f32, cutoff: f32| -> Result<FilterParams, Error> {
                 let k = |s: &str| format!("f{}.{s}", i + 1);
                 Ok(FilterParams {
-                    kind: p(a, &k("type"), "Type", 0.0, 4.0, kind, "")?,
+                    kind: p(a, &k("type"), "Type", 0.0, 5.0, kind, "")?,
                     cutoff: p(a, &k("cutoff"), "Cutoff", 20.0, 20_000.0, cutoff, "Hz")?,
                     res: p(a, &k("res"), "Resonance", 0.0, 1.0, 0.2, "")?,
                     drive: p(a, &k("drive"), "Drive", 0.0, 1.0, 0.0, "")?,
@@ -375,6 +379,7 @@ impl Params {
         let mode = p(a, "voice.mode", "Voice mode", 0.0, 2.0, 0.0, "")?;
         let glide = p(a, "voice.glide", "Glide", 0.0, 2.0, 0.0, "s")?;
         let bend = p(a, "voice.bend", "Bend range", 0.0, 24.0, 2.0, "st")?;
+        let quality = p(a, "voice.quality", "Oversampling", 0.0, 2.0, 1.0, "")?;
         let volume = p(a, "master.volume", "Volume", 0.0, 1.0, 0.8, "")?;
         let wheel = p(a, "perf.wheel", "Mod wheel", 0.0, 1.0, 0.0, "")?;
         let fx_on = [
@@ -469,6 +474,7 @@ impl Params {
             mode,
             glide,
             bend,
+            quality,
             volume,
             wheel,
             fx_on,
