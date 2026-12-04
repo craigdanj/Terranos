@@ -50,7 +50,7 @@ output, MIDI input, last preset, window size and MIDI-learn links in
 | **Noise** | White noise layer |
 | **2 filters** | State-variable (TPT) LP24 / LP12 / BP / HP / Notch, plus a zero-delay-feedback 4-pole **ladder** with saturating, self-oscillating resonance; drive and key tracking; serial, parallel or F1-only routing |
 | **Amp** | Exponential ADSR with velocity sensitivity |
-| **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (six shapes, retrigger, **tempo sync**), two drawable **MSEGs** (up to 16 points with curved segments, one-shot or looping, free or tempo-synced), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, through a **15 × 14 matrix** |
+| **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (six shapes, retrigger, **tempo sync**), two drawable **MSEGs** (up to 16 points with curved segments, one-shot or looping, free or tempo-synced), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, through a **15 × 14 matrix**, the right-click menu on any knob, or by **dragging a source chip onto a knob** |
 | **Arpeggiator** | Up, down, up/down, random, as-played and chord modes; 4 bars – 1/32 incl. dotted and triplet; 1–4 octaves; gate; swing; latch; a **16-step pattern** with rests, per-step velocity and transpose; tap tempo; follows the host's bars in the plugin |
 | **Voices** | 16-voice poly, mono or legato, glide, pitch-bend range, sustain pedal |
 | **Editing** | Undo/redo (⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Y) for every parameter change, a drag or controller sweep counting as one step; **MIDI learn** on any knob (right-click), with logarithmic response for log knobs |

@@ -8,9 +8,78 @@ use crate::params::*;
 use crug::prelude::*;
 use egui::{self, Color32, Response, Ui};
 
+fn col_mod() -> Color32 {
+    super::col::MOD
+}
+
 /// Sources whose output is 0..=1 (the rest are bipolar −1..=1).
 fn unipolar(src: usize) -> bool {
     !matches!(src, SRC_LFO1 | SRC_LFO2 | SRC_KEY | SRC_RAND)
+}
+
+/// Drag-and-drop payload: a modulation source being dragged onto a knob.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModDrag(pub usize);
+
+/// Amount a drop sets: an existing route keeps its amount; a new one starts
+/// at +50 % (−50 % with Shift held).
+pub fn drop_amount(current: f32, invert: bool) -> f32 {
+    if current != 0.0 {
+        current
+    } else if invert {
+        -0.5
+    } else {
+        0.5
+    }
+}
+
+/// Route source `s` to destination `d` as a drop does; returns the amount set.
+pub fn drop_source(params: &Params, s: usize, d: usize, invert: bool) -> f32 {
+    let p = params.amount(s, d);
+    let a = drop_amount(p.get(), invert);
+    let _ = p.set(a);
+    a
+}
+
+fn paint_chip(p: &egui::Painter, rect: egui::Rect, text: &str, accent: Color32, strong: bool) {
+    p.rect_filled(rect, rect.height() * 0.5, crug::paint::alpha(accent, if strong { 0.45 } else { 0.16 }));
+    p.rect_stroke(rect, rect.height() * 0.5, egui::Stroke::new(1.0, crug::paint::alpha(accent, 0.8)), egui::StrokeKind::Inside);
+    // grip: two columns of three dots
+    for c in 0..2 {
+        for r in 0..3 {
+            let pt = egui::pos2(rect.left() + 8.0 + c as f32 * 3.5, rect.center().y - 4.0 + r as f32 * 4.0);
+            p.circle_filled(pt, 1.0, crug::paint::alpha(Color32::WHITE, 0.7));
+        }
+    }
+    p.text(
+        egui::pos2(rect.left() + 17.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::FontId::proportional(10.0),
+        Color32::WHITE,
+    );
+}
+
+/// A small pill for modulation source `s` that can be dragged onto any
+/// modulatable knob to route it.
+pub fn source_chip(ui: &mut Ui, s: usize, accent: Color32) -> Response {
+    let text = SOURCES[s];
+    let w = 24.0 + text.len() as f32 * 6.2;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 18.0), egui::Sense::drag());
+    r.dnd_set_drag_payload(ModDrag(s));
+    let dragging = r.dragged();
+    paint_chip(ui.painter(), rect, text, accent, r.hovered() || dragging);
+    if dragging {
+        if let Some(pos) = ui.ctx().pointer_interact_pos() {
+            let layer = egui::LayerId::new(egui::Order::Tooltip, r.id.with("float"));
+            let p = ui.ctx().layer_painter(layer);
+            p.line_segment([rect.center(), pos], egui::Stroke::new(1.5, crug::paint::alpha(accent, 0.6)));
+            let fr = egui::Rect::from_min_size(pos + egui::vec2(8.0, 8.0), rect.size());
+            paint_chip(&p, fr, text, accent, true);
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    r.on_hover_text(format!("Drag {text} onto a knob to modulate it (Shift: negative amount)"))
 }
 
 /// Builder for a parameter knob.
@@ -130,6 +199,27 @@ impl<'a> PKnob<'a> {
             }
         }
         let r = ui.add(k);
+        if let Some(d) = self.dest {
+            if let Some(drag) = egui::DragAndDrop::payload::<ModDrag>(ui.ctx()) {
+                // a source is being dragged: show which knobs accept it
+                let over = r.contains_pointer();
+                let ring = r.rect.expand(2.0);
+                let c = col_mod();
+                if over {
+                    ui.painter().rect_filled(ring, 10.0, crug::paint::alpha(c, 0.18));
+                }
+                ui.painter().rect_stroke(ring, 10.0, egui::Stroke::new(if over { 2.0 } else { 1.0 }, crug::paint::alpha(c, if over { 0.95 } else { 0.45 })), egui::StrokeKind::Outside);
+                if over {
+                    let amt = params.amount(drag.0, d).get();
+                    let tip = if amt != 0.0 { format!("{} > {} ({:+.0} %)", SOURCES[drag.0], DESTS[d], amt * 100.0) } else { format!("{} > {}", SOURCES[drag.0], DESTS[d]) };
+                    ui.painter().text(egui::pos2(r.rect.center().x, r.rect.top() - 5.0), egui::Align2::CENTER_BOTTOM, tip, egui::FontId::proportional(9.0), Color32::WHITE);
+                }
+            }
+            if let Some(drag) = r.dnd_release_payload::<ModDrag>() {
+                let invert = ui.input(|i| i.modifiers.shift);
+                drop_source(params, drag.0, d, invert);
+            }
+        }
         // ignore float noise from the knob's own value mapping
         if r.changed() && (v - v0).abs() > 1e-6 * v0.abs().max(1.0) {
             let _ = self.p.set(v);
@@ -603,5 +693,59 @@ pub fn history_button(ui: &mut Ui, redo: bool, enabled: bool, tip: &str) -> Resp
         r.on_hover_text(tip)
     } else {
         r.on_hover_text(format!("{tip} — nothing to {}", if redo { "redo" } else { "undo" }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_source_routes_it_once() {
+        let params = Params::new(12).unwrap();
+        assert_eq!(drop_source(&params, SRC_LFO1, D_CUT[0], false), 0.5);
+        // a second drop keeps the amount the user may have tuned
+        params.amount(SRC_LFO1, D_CUT[0]).set(0.2).unwrap();
+        assert_eq!(drop_source(&params, SRC_LFO1, D_CUT[0], true), 0.2);
+        assert_eq!(drop_source(&params, SRC_MSEG, D_PAN, true), -0.5);
+        assert_eq!(params.amount(SRC_MSEG, D_PAN).get(), -0.5);
+    }
+
+    /// Drive a real egui frame loop: press on a chip, drag onto a knob, release.
+    #[test]
+    fn dragging_a_chip_onto_a_knob_routes_it() {
+        use egui::{Event, PointerButton, Pos2, RawInput};
+        let params = Params::new(12).unwrap();
+        let shared = Shared::default();
+        let ctx = egui::Context::default();
+        let mut rects = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+        let frame = |events: Vec<Event>, rects: &mut (egui::Rect, egui::Rect)| {
+            let input = RawInput { events, screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    rects.0 = source_chip(ui, SRC_ENV3, Color32::RED).rect;
+                    ui.add_space(40.0);
+                    rects.1 = knob(&params.filt[0].cutoff, "CUT", 50.0, Color32::RED).log().dest(D_CUT[0]).show(ui, &params, &shared).rect;
+                });
+            });
+            out.textures_delta.clear();
+        };
+        frame(vec![], &mut rects);
+        let (chip, knob_r) = rects;
+        let a = chip.center();
+        let b = knob_r.center();
+        let mv = |p: Pos2| Event::PointerMoved(p);
+        let btn = |p: Pos2, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(vec![mv(a)], &mut rects);
+        frame(vec![btn(a, true)], &mut rects);
+        for k in 1..=6 {
+            frame(vec![mv(a + (b - a) * (k as f32 / 6.0))], &mut rects);
+        }
+        assert_eq!(params.amount(SRC_ENV3, D_CUT[0]).get(), 0.0, "nothing until release");
+        frame(vec![btn(b, false)], &mut rects);
+        frame(vec![], &mut rects);
+        assert_eq!(params.amount(SRC_ENV3, D_CUT[0]).get(), 0.5);
+        // the knob itself didn't move
+        assert_eq!(params.filt[0].cutoff.get(), params.filt[0].cutoff.info().default);
     }
 }

@@ -448,7 +448,8 @@ The envelopes, LFOs and MSEGs do nothing until they're routed somewhere. See
 ### 5.6 Macros
 
 Four big knobs, **TONE, MORPH, WARP and WIDTH**, are modulation sources you
-turn by hand (M1–M4). Each can control many destinations at once.
+turn by hand (M1–M4). Each can control many destinations at once. Drag the
+**M1–M4** chips under them onto knobs to assign them.
 
 In every factory preset except **Init** they're pre-wired:
 
@@ -512,6 +513,8 @@ sweeps stay smooth, without the stepped "zipper" sound.
   when released.
 * **MOD wheel:** drag to set a value; it stays put. It's the **WHEEL**
   modulation source and follows a MIDI controller's mod wheel (CC 1).
+* **Source chips** (VELO, KEY, WHEEL, AFTER, RAND): drag one onto a knob to
+  modulate it ([section 6](#three-ways-to-make-a-connection)).
 * **OUTPUT** scope: the waveform currently leaving Terranos.
 
 The keyboard, wheels and scope appear at the bottom of every page.
@@ -524,7 +527,7 @@ Modulation connects a **source** (something that moves) to a
 **destination** (a control it moves), with an **amount** from −100 % to
 +100 %.
 
-### Two ways to make a connection
+### Three ways to make a connection
 
 **1. Right-click a knob.** Right-click any knob that can be modulated
 (POSITION/SHAPE, WARP/PWM/FM AMT, COARSE, LEVEL, DETUNE, filter 1 CUTOFF and
@@ -535,6 +538,30 @@ with a slider:
 * **Clear all** removes every route to that destination.
 
 **2. Use the matrix** on the MOD page ([section 7](#7-mod-page)).
+
+**3. Drag a source onto a knob.** Every source has a small chip with a grip
+(⠿) you can drag:
+
+![Dragging a source onto a knob](guide/drag-to-modulate.png)
+
+| Where | Chips |
+|---|---|
+| **MODULATORS** and **MSEG** panel headers | The source on the selected tab (ENV 2, LFO 1, MSEG 2…) |
+| **MACROS** panel | M1–M4 |
+| Next to the keyboard (every page) | VELO, KEY, WHEEL, AFTER, RAND |
+| **SOURCES** panel on the MOD page | All 15 |
+
+While you drag, every knob that can be modulated gets an outline, and the
+one under the pointer shows the route it will make (for example
+`LFO 1 > F1 CUT`). Release to connect at **+50 %**; hold **Shift** as you
+release for **−50 %**. If that route already exists, dropping on it keeps
+your amount. Fine-tune the amount from the knob's right-click menu or in the
+matrix.
+
+On the MOD page you can also drop a chip on a **matrix column**: the column
+and the cell it will set are outlined.
+
+Each drop is one undo step.
 
 ### Sources
 
@@ -599,7 +626,7 @@ in orange for negative amounts.
 
 ### Sources panel
 
-Live meters for all 15 sources, showing what each is doing for the most
+Draggable chips and live meters for all 15 sources, showing what each is doing for the most
 recently played note. It's useful for checking that an LFO is moving, or
 how velocity and aftertouch arrive from your keyboard. Bipolar sources rest
 in the middle.

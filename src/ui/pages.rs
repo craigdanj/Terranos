@@ -1,7 +1,7 @@
 //! The SYNTH, MOD and FX pages.
 
 use super::controls::{
-    analog_view, div_knob, envelope, knob, power, segmented, step_bars, step_toggles, switch,
+    analog_view, div_knob, envelope, knob, power, segmented, source_chip, step_bars, step_toggles, switch,
 };
 use super::{col, App};
 use crate::params::*;
@@ -96,6 +96,7 @@ fn mseg_module(app: &mut App, ui: &mut Ui) {
     Module::new("MSEG")
         .header(|ui| {
             let mut t = tab_cell.get();
+            source_chip(ui, SRC_MSEG + t, col::MOD);
             ui.add(Segmented::new(&mut t, &["MSEG 1", "MSEG 2"]).accent(col::MOD).segment_width(64.0).height(24.0));
             tab_cell.set(t);
         })
@@ -340,7 +341,17 @@ fn modulators_module(app: &mut App, ui: &mut Ui) {
     let (params, shared) = (app.params.clone(), app.shared.clone());
     let tab_cell = std::cell::Cell::new(app.mod_tab);
     let time = app.time;
-    Module::new("MODULATORS").show(ui, |ui| {
+    Module::new("MODULATORS")
+        .header(|ui| {
+            let t = tab_cell.get();
+            let src = match t {
+                0 | 1 => SRC_ENV2 + t,
+                2 | 3 => SRC_LFO1 + t - 2,
+                _ => SRC_MSEG + t - 4,
+            };
+            source_chip(ui, src, col::MOD);
+        })
+        .show(ui, |ui| {
         let mut t = tab_cell.get();
         ui.add(
             Segmented::new(&mut t, &["ENV 2", "ENV 3", "LFO 1", "LFO 2", "MSEG 1", "MSEG 2"])
@@ -421,11 +432,12 @@ fn macros_module(app: &mut App, ui: &mut Ui) {
                 knob(&params.macros[i], name, 50.0, col::MACRO).show(ui, &params, &shared);
             }
         });
-        ui.label(
-            egui::RichText::new("Assign on the MOD page or by right-clicking any knob")
-                .small()
-                .weak(),
-        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for i in 0..4 {
+                source_chip(ui, SRC_MACRO + i, col::MACRO);
+            }
+        });
     });
 }
 
@@ -495,6 +507,12 @@ fn keys_module(app: &mut App, ui: &mut Ui) {
                 events = ev;
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    for s in [SRC_VEL, SRC_KEY, SRC_WHEEL, SRC_AFTER, SRC_RAND] {
+                        super::controls::source_chip(ui, s, col::MOD);
+                    }
+                });
+                ui.vertical(|ui| {
                     ui.add(
                         Scope::new(&scope)
                             .bars(false)
@@ -523,6 +541,31 @@ fn keys_module(app: &mut App, ui: &mut Ui) {
 // MOD
 // ===========================================================================
 
+/// Dropping a source chip on a matrix column routes it to that destination.
+/// The columns are right-aligned in the matrix, `cell` wide with a 4 px gap.
+fn matrix_drop(ui: &mut Ui, r: &egui::Response, params: &Params, cell: Vec2) {
+    use super::controls::{drop_source, ModDrag};
+    let Some(drag) = egui::DragAndDrop::payload::<ModDrag>(ui.ctx()) else { return };
+    let Some(pos) = ui.ctx().pointer_hover_pos() else { return };
+    if !r.rect.contains(pos) {
+        return;
+    }
+    let pitch = cell.x + 4.0;
+    let from_right = ((r.rect.right() - pos.x) / pitch).floor() as usize;
+    if from_right >= ND {
+        return;
+    }
+    let d = ND - 1 - from_right;
+    let x0 = r.rect.right() - (ND - d) as f32 * pitch;
+    let col_rect = egui::Rect::from_min_max(egui::pos2(x0 - 2.0, r.rect.top()), egui::pos2(x0 + cell.x + 2.0, r.rect.bottom()));
+    ui.painter().rect_stroke(col_rect, 6.0, egui::Stroke::new(2.0, col::MOD), egui::StrokeKind::Outside);
+    let row = r.rect.top() + 22.0 + drag.0 as f32 * (cell.y + 4.0);
+    ui.painter().rect_stroke(egui::Rect::from_min_size(egui::pos2(x0, row), cell), 4.0, egui::Stroke::new(2.0, egui::Color32::WHITE), egui::StrokeKind::Outside);
+    if let Some(drag) = r.dnd_release_payload::<ModDrag>() {
+        drop_source(params, drag.0, d, ui.input(|i| i.modifiers.shift));
+    }
+}
+
 pub fn mod_page(app: &mut App, ui: &mut Ui) {
     let (params, shared) = (app.params.clone(), app.shared.clone());
     ui.spacing_mut().item_spacing = Vec2::new(12.0, ROW_GAP);
@@ -530,7 +573,8 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
         Module::new("MODULATION MATRIX").show(ui, |ui| {
             let mut m: Vec<Vec<f32>> = (0..NS).map(|s| (0..ND).map(|d| params.amount(s, d).get()).collect()).collect();
             let before = m.clone();
-            ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(62.0, 20.0)).accent(col::MOD));
+            let mr = ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(62.0, 20.0)).accent(col::MOD));
+            matrix_drop(ui, &mr, &params, Vec2::new(62.0, 20.0));
             for s in 0..NS {
                 for d in 0..ND {
                     if m[s][d] != before[s][d] {
@@ -538,7 +582,7 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
                     }
                 }
             }
-            ui.label(egui::RichText::new("Drag a cell up/down to set the amount · Shift for fine · double-click to clear · right-click any knob on the SYNTH page to modulate it").small().weak());
+            ui.label(egui::RichText::new("Drag a cell up/down to set the amount · Shift for fine · double-click to clear · or drag a source chip onto any knob").small().weak());
         });
         ui.vertical(|ui| {
             Module::new("SOURCES").show(ui, |ui| {
@@ -547,7 +591,10 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 for (s, name) in SOURCES.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.add_sized([46.0, 16.0], egui::Label::new(egui::RichText::new(*name).small()));
+                        let c0 = if (SRC_MACRO..SRC_MACRO + 4).contains(&s) { col::MACRO } else { col::MOD };
+                        let _ = name;
+                        let r = source_chip(ui, s, c0);
+                        ui.add_space((62.0 - r.rect.width()).max(0.0));
                         let v = if live { shared.source(s) } else { 0.0 };
                         let bip = matches!(s, SRC_LFO1 | SRC_LFO2 | SRC_KEY | SRC_RAND);
                         let level = if bip { (v + 1.0) * 0.5 } else { v };
