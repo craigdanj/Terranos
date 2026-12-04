@@ -123,11 +123,30 @@ To use Terranos in a DAW instead, see [Using Terranos as a plugin](#14-using-ter
 | **Double-click** or **⌘/Ctrl-click** | Reset to the default |
 | Click, then **arrow keys** | Step the value (Shift for fine steps) |
 | Turn it | The value appears in place of the label while you turn |
-| **Right-click** a knob that can be modulated | Open the modulation menu ([section 6](#6-modulation-in-depth)) |
+| **Right-click** | Menu with **MIDI learn** ([section 12](#midi-learn)) and, for knobs that can be modulated, the modulation sliders ([section 6](#6-modulation-in-depth)) |
 
 Knobs that can be modulated show a **coloured ring** around the cap when
 something modulates them. The ring spans the range the modulation can
 reach. While notes play, a **dot** rides the ring at the live position.
+
+### Undo and redo
+
+Every change you make can be undone: knob turns, switches, envelope edits,
+matrix routes, arpeggiator steps, preset loads and moves from a MIDI
+controller.
+
+| Action | Result |
+|---|---|
+| **⌘Z** (macOS) / **Ctrl+Z** | Undo |
+| **⇧⌘Z** / **Ctrl+Shift+Z** or **Ctrl+Y** | Redo |
+| The **↶ ↷** buttons next to the preset bar | Undo / redo (greyed out when there's nothing to undo or redo) |
+
+A whole knob drag is one step, and so is a sweep on a hardware controller:
+a change becomes a step once you let go and things have been still for a
+moment. Up to 200 steps are kept. The mod wheel isn't recorded (it's a
+performance gesture), and undo doesn't change imported wavetables. While you
+type in a text box, these keys edit the text instead. In a plugin your host
+may keep these shortcuts for its own undo; use the buttons.
 
 ### Number boxes
 
@@ -163,6 +182,7 @@ it, or click the switch and use the arrow keys.
 | **SYNTH · MOD · ARP · FX** | Switches between the four pages |
 | **Preset bar** | Current preset name and category. See [Presets](#11-presets) |
 | **‹ ›** next to the preset bar | Previous / next preset |
+| **↶ ↷** | Undo / redo ([section 3](#undo-and-redo)) |
 | **Voice count** (`4 / 16`) and LED | Voices currently sounding |
 | **TEMPO** | Beats per minute for synced LFOs, the delay and the arpeggiator. In a plugin it shows the host's tempo, labelled **HOST** |
 | **VOLUME** | Master output volume |
@@ -783,6 +803,36 @@ when Terranos is a plugin. Terranos responds on **all MIDI channels** to:
 | Channel aftertouch | The AFTER source |
 | CC 123 (all notes off) | Releases everything and stops the arpeggiator |
 
+<a id="midi-learn"></a>
+### MIDI learn
+
+Link any knob to a knob, fader or pedal on your MIDI controller:
+
+![MIDI learn menu and a knob waiting for a controller](guide/midi-learn.png)
+
+1. **Right-click** the knob in Terranos and choose **MIDI learn…**. The knob
+   gets a pulsing outline and the words **MOVE A CONTROL**.
+2. Move a control on your MIDI device. Terranos links the first controller it
+   sees, and the status line says which one (for example *MIDI CC 74 now
+   controls Cutoff*).
+
+From then on, that controller moves the knob across its whole range. Knobs
+with a logarithmic feel (cutoff, LFO rate, envelope times) follow the
+controller the same way, so the middle of the controller's travel is the
+middle of the knob's. A controller drives one knob, and a knob listens to one
+controller; learning again replaces the old link.
+
+* **Cancel** a learn with **Esc** or right-click → **Cancel MIDI learn**.
+* **Remove** a link with right-click → **Forget CC n**.
+* Hover over a linked knob to see its controller number.
+* Learned controllers no longer do their usual job: if you learn CC 1 (the
+  mod wheel) or CC 64 (sustain) to a knob, they drive that knob instead.
+  Controllers 120–127 (MIDI's channel-mode messages) can't be learned.
+* Links work on every MIDI channel.
+
+The desktop app remembers links between launches; the plugin saves them with
+your project.
+
 ---
 
 ## 13. Audio and MIDI settings
@@ -798,9 +848,21 @@ In the desktop app, click **⚙** in the top-right corner.
 | **Refresh devices** | Re-scan for newly connected audio or MIDI devices |
 | **Panic (all notes off)** | Silence stuck notes |
 
-Your output and MIDI choices aren't remembered between launches. Use the
-`--device` and `--midi` options ([section 16](#16-command-line-options)) to
-start with specific devices.
+### Remembered between launches
+
+The desktop app remembers:
+
+| What | Notes |
+|---|---|
+| **Audio output** and **MIDI input** | By name, so they're found again even if their numbers change. If one isn't connected, Terranos uses the system default (or no MIDI) and keeps your choice for next time it's plugged in |
+| **Last preset** | The preset you last loaded or saved opens at start-up (edits you didn't save aren't kept) |
+| **Window size** | |
+| **MIDI-learn links** | |
+
+They're saved to **`~/.terranos/settings.json`** a moment after you change
+something, and when you quit. Options on the command line
+([section 16](#16-command-line-options)) win over saved settings for that
+launch. To start fresh, quit Terranos and delete that file.
 
 ---
 
@@ -869,6 +931,9 @@ instrument track.
   There are no audio-device settings; the host handles audio and MIDI.
 * **Notes** come from the host's MIDI or note track. The on-screen keyboard
   and computer keys also play.
+* **MIDI learn** works the same way and the links are saved with your
+  project. **Undo/redo** buttons work too; the keyboard shortcuts may go to
+  your host instead.
 
 ### Automation
 
@@ -993,6 +1058,10 @@ These apply to the desktop app. Pass options after `--`, for example
 | `--render FILE.wav` | Render a 9-second demo phrase to a WAV file without opening the window; combine with `--preset` |
 | `--demo` | Hold a chord at start-up (handy for checking visuals) |
 
+`--device`, `--midi` and `--preset` override the saved settings for that launch
+([section 13](#13-audio-and-midi-settings)). Runs with `--screenshot` don't
+read or change saved settings.
+
 ---
 
 ## 17. Troubleshooting
@@ -1013,6 +1082,9 @@ These apply to the desktop app. Pass options after `--`, for example
 | **Plugin window is blank or tiny** | Choose another size in ⚙ → **Interface size**. The interface needs OpenGL |
 | **Computer keys don't play** | Click on an empty part of the window so no text box has focus. Check the octave with **Z/X**. In a plugin, your host may be using those keys |
 | **MIDI keyboard doesn't play** | Select it under **MIDI input** in ⚙; click **Refresh devices** if you plugged it in after launching |
+| **MIDI learn doesn't respond** | Check the MIDI input is selected (⚙) and that the keyboard plays notes. Move the control a little after choosing **MIDI learn…**; some controllers only send when moved. Controllers 120–127 can't be learned |
+| **A pedal or the mod wheel stopped working** | It was learned to a knob. Right-click that knob (hover shows the CC) → **Forget CC n** |
+| **Terranos opens with odd devices or size** | Quit, delete `~/.terranos/settings.json`, and start again |
 | **Stuck notes** | ⚙ → **Panic**, or load a preset |
 | **Crackles or dropouts** | Use a `--release` build. Lower **UNISON** on both engines or play fewer notes; seven-voice unison on both engines across 16 notes is the heaviest case |
 | **Clicks on the 17th note** | All 16 voices are in use, so the oldest is being stolen; shorten the release or play fewer notes |

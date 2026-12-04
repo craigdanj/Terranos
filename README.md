@@ -35,7 +35,9 @@ Play with the on-screen keyboard, a MIDI controller, or the computer keyboard
 (`A W S E D F T G Y H U J K O L P ;`, `Z`/`X` change octave). The gear icon opens
 audio-device and MIDI-input settings. If no output can be opened, Terranos runs
 in **preview mode**: everything works, including the meters and the live
-modulation display, but the audio is discarded.
+modulation display, but the audio is discarded. The app remembers your audio
+output, MIDI input, last preset, window size and MIDI-learn links in
+`~/.terranos/settings.json`.
 
 ## Sound engine
 
@@ -50,6 +52,7 @@ modulation display, but the audio is discarded.
 | **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (six shapes, retrigger, **tempo sync**), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, through a **13 × 14 matrix** |
 | **Arpeggiator** | Up, down, up/down, random, as-played and chord modes; 4 bars – 1/32 incl. dotted and triplet; 1–4 octaves; gate; swing; latch; a **16-step pattern** with rests, per-step velocity and transpose; tap tempo; follows the host's bars in the plugin |
 | **Voices** | 16-voice poly, mono or legato, glide, pitch-bend range, sustain pedal |
+| **Editing** | Undo/redo (⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Y) for every parameter change, a drag or controller sweep counting as one step; **MIDI learn** on any knob (right-click), with logarithmic response for log knobs |
 | **FX** | Drive → Chorus → Phaser → Ping-pong delay (tempo-syncable) → Reverb, each switchable |
 | **Output** | Volume with a gentle safety soft-clip, spectrum analyser, vectorscope and meters |
 
@@ -106,7 +109,7 @@ are added.
 | `src/params.rs` | Every parameter (Soniclaw `Parameter` atomics), matrix layout, tempo divisions |
 | `src/audio.rs` | Soniclaw `OutputHost`, preview-mode thread, MIDI input (desktop app) |
 | `src/presets.rs` | Factory presets, JSON save/load |
-| `src/ui/` | crug interface: pages, parameter-bound controls, analysis; `standalone.rs` is the desktop window |
+| `src/ui/` | crug interface: pages, parameter-bound controls, analysis, undo history (`history.rs`); `standalone.rs` and `settings.rs` are the desktop window and its saved settings |
 | `plugin/src/lib.rs` | CLAP entry, params, state, ports, processing |
 | `plugin/src/gui.rs` | CLAP gui extension and the plugin's interface host |
 | `plugin/src/editor/` | egui 0.38 ↔ baseview window glue |
@@ -124,7 +127,7 @@ only, the old bank being freed on the UI thread.
 cargo test --workspace
 ```
 
-The tests cover the wavetable bank and WAV import, the envelope, filter and
+The tests cover undo/redo, MIDI learn, saved settings, the wavetable bank and WAV import, the envelope, filter and
 analog oscillator, parameter IDs, preset round-trips, arpeggiator modes,
 timing, swing and latch, synced LFOs, the three engine types, swapping banks
 in a running engine, an offline render of **every factory preset**, and the
