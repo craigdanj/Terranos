@@ -690,7 +690,10 @@ impl TerranosSynth {
 
 impl AudioProcessor for TerranosSynth {
     fn prepare(&mut self, spec: ProcessSpec) -> Result<(), Error> {
-        if !(8_000.0..=192_000.0).contains(&spec.sample_rate) || spec.channels == 0 {
+        // any rate a host might use; filters clamp their cutoff below Nyquist and
+        // the wavetables pick band-limited levels for the rate
+        let spec = spec.validate()?;
+        if spec.sample_rate < 1_000.0 {
             return Err(Error::InvalidSpec);
         }
         self.sr = spec.sample_rate as f32;

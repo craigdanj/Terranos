@@ -41,17 +41,24 @@ struct FxSlot {
     fx: Fx,
     on: P,
     was_on: bool,
+    /// False when the effect can't run at this sample rate (some effects stop at
+    /// 192 kHz); the slot is then bypassed instead of failing the whole engine.
+    available: bool,
 }
 
 impl AudioProcessor for FxSlot {
     fn prepare(&mut self, spec: ProcessSpec) -> Result<(), Error> {
-        self.fx.p().prepare(spec)
+        let spec = spec.validate()?;
+        self.available = self.fx.p().prepare(spec).is_ok();
+        Ok(())
     }
     fn reset(&mut self) {
-        self.fx.p().reset();
+        if self.available {
+            self.fx.p().reset();
+        }
     }
     fn process(&mut self, buffer: &mut AudioBuffer<'_>, context: &ProcessContext<'_>) {
-        let on = self.on.get() > 0.5;
+        let on = self.on.get() > 0.5 && self.available;
         if on {
             if !self.was_on {
                 // clear tails from the last time it ran
@@ -62,6 +69,9 @@ impl AudioProcessor for FxSlot {
         self.was_on = on;
     }
     fn latency_frames(&self) -> usize {
+        if !self.available {
+            return 0;
+        }
         match &self.fx {
             Fx::Auto(f) => f.latency_frames(),
             Fx::Delay(_) => 0,
@@ -146,6 +156,7 @@ pub fn build_engine(
             fx,
             on: params.fx_on[i].clone(),
             was_on: false,
+            available: true,
         });
     }
     engine.push(Master {

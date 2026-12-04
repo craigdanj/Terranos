@@ -350,6 +350,27 @@ mod tests {
     }
 
     #[test]
+    fn unusual_sample_rates_work() {
+        use crate::dsp::build_engine;
+        let bank = Arc::new(factory_bank().unwrap());
+        let params = Arc::new(Params::new(bank.tables.len()).unwrap());
+        for sr in [1_234.567_8, 22_050.0, 384_000.0, 1_234_567.8] {
+            let shared = Arc::new(Shared::default());
+            let mut engine = build_engine(&params, &bank, &shared, None).unwrap();
+            engine.prepare(ProcessSpec { sample_rate: sr, max_block_frames: 512, channels: 2 }).unwrap();
+            let mut out = vec![];
+            for b in 0..40 {
+                let mut buf = vec![0.0; 1024];
+                let ev = if b == 0 { vec![Event { frame: 0, message: MidiMessage::NoteOn { channel: 0, note: 60, velocity: 100 } }] } else { vec![] };
+                engine.process(&mut buf, &ev).unwrap();
+                out.extend(buf);
+            }
+            assert!(out.iter().all(|x| x.is_finite() && x.abs() <= 1.0), "{sr}");
+            assert!(out.iter().any(|x| x.abs() > 0.01), "silent at {sr}");
+        }
+    }
+
+    #[test]
     fn modulation_matrix_changes_output() {
         let bank = Arc::new(factory_bank().unwrap());
         let params = Arc::new(Params::new(bank.tables.len()).unwrap());
