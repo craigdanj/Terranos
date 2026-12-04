@@ -130,22 +130,84 @@ impl<'a> PKnob<'a> {
             }
         }
         let r = ui.add(k);
-        if r.changed() {
+        // ignore float noise from the knob's own value mapping
+        if r.changed() && (v - v0).abs() > 1e-6 * v0.abs().max(1.0) {
             let _ = self.p.set(v);
         }
-        if let Some(d) = self.dest {
-            mod_menu(&r, params, d, self.label);
-            r.on_hover_text("Right-click to modulate")
-        } else {
-            r
+        let index = params.index_of(self.p);
+        if let Some(i) = index {
+            if shared.learning() == Some(i) {
+                // waiting for a controller: pulse an outline and say so
+                let t = ui.input(|inp| inp.time) as f32;
+                let a = 0.45 + 0.35 * (t * 6.0).sin();
+                let ring = r.rect.expand(3.0);
+                ui.painter().rect_stroke(ring, 8.0, egui::Stroke::new(2.0, crug::paint::alpha(self.accent, a)), egui::StrokeKind::Outside);
+                ui.painter().text(
+                    egui::pos2(r.rect.center().x, r.rect.top() - 2.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    "MOVE A CONTROL",
+                    egui::FontId::proportional(9.0),
+                    self.accent,
+                );
+                ui.ctx().request_repaint();
+            }
         }
+        knob_menu(&r, params, shared, self.dest, self.label, index, self.log);
+        let cc = index.and_then(|i| shared.cc_for_param(i));
+        let hint = match (self.dest.is_some(), cc) {
+            (true, Some(cc)) => format!("MIDI CC {cc} · right-click to modulate or change MIDI learn"),
+            (true, None) => "Right-click to modulate or MIDI learn".to_string(),
+            (false, Some(cc)) => format!("MIDI CC {cc} · right-click to change"),
+            (false, None) => "Right-click for MIDI learn".to_string(),
+        };
+        r.on_hover_text(hint)
     }
+}
+
+/// A knob's right-click menu: modulation sliders (for modulatable knobs) and MIDI learn.
+pub fn knob_menu(r: &Response, params: &Params, shared: &Shared, dest: Option<usize>, name: &str, index: Option<usize>, log: bool) {
+    r.context_menu(|ui| {
+        ui.set_min_width(240.0);
+        if let Some(d) = dest {
+            mod_sliders(ui, params, d, name);
+            ui.separator();
+        }
+        let Some(i) = index else { return };
+        let label = |t: &str| egui::RichText::new(t.to_string());
+        if shared.learning() == Some(i) {
+            ui.label(label("Waiting for a controller… move a knob or fader on your MIDI device").weak());
+            if ui.button("Cancel MIDI learn").clicked() {
+                shared.cancel_learn();
+                ui.close();
+            }
+        } else if ui.button(match shared.cc_for_param(i) {
+            Some(cc) => format!("MIDI learn (now CC {cc})…"),
+            None => "MIDI learn…".to_string(),
+        })
+        .on_hover_text("Then move a knob or fader on your MIDI controller")
+        .clicked()
+        {
+            shared.start_learn(i, log);
+            ui.close();
+        }
+        if let Some(cc) = shared.cc_for_param(i) {
+            if ui.button(format!("Forget CC {cc}")).clicked() {
+                shared.clear_cc(cc);
+                ui.close();
+            }
+        }
+    });
 }
 
 /// Right-click menu: a slider per modulation source for destination `d`.
 pub fn mod_menu(r: &Response, params: &Params, d: usize, name: &str) {
     r.context_menu(|ui| {
         ui.set_min_width(240.0);
+        mod_sliders(ui, params, d, name);
+    });
+}
+
+fn mod_sliders(ui: &mut Ui, params: &Params, d: usize, name: &str) {
         ui.label(egui::RichText::new(format!("Modulate {name}  ({})", DESTS[d])).strong());
         ui.separator();
         for (s, src) in SOURCES.iter().enumerate() {
@@ -170,7 +232,6 @@ pub fn mod_menu(r: &Response, params: &Params, d: usize, name: &str) {
                 let _ = params.amount(s, d).set(0.0);
             }
         }
-    });
 }
 
 pub fn fmt_value(x: f32, unit: &str) -> String {
@@ -511,4 +572,36 @@ pub fn step_toggles(
         p.rect_filled(led, 3.0, colour);
     }
     changed
+}
+
+/// A round undo (curved arrow left) or redo (right) button. Greyed out when disabled.
+pub fn history_button(ui: &mut Ui, redo: bool, enabled: bool, tip: &str) -> Response {
+    let theme = crug::theme(ui.ctx());
+    let pal = &theme.palette;
+    let size = egui::vec2(28.0, 28.0);
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, r) = ui.allocate_exact_size(size, sense);
+    let p = ui.painter();
+    let c = rect.center();
+    let hot = enabled && r.hovered();
+    p.circle_filled(c, 13.0, if hot { crug::paint::shade(pal.knob, 0.15) } else { pal.knob });
+    p.circle_stroke(c, 13.0, egui::Stroke::new(1.0, pal.shadow));
+    let col = if enabled { pal.text } else { crug::paint::alpha(pal.text_dim, 0.45) };
+    // an arc over the top, with an arrow head at the start
+    let dir = if redo { -1.0 } else { 1.0 };
+    let pts: Vec<egui::Pos2> = (0..=16)
+        .map(|i| {
+            let a = std::f32::consts::PI * (0.15 + 0.85 * i as f32 / 16.0);
+            egui::pos2(c.x + dir * 6.5 * a.cos(), c.y + 2.5 - 6.5 * a.sin())
+        })
+        .collect();
+    p.add(egui::Shape::line(pts.clone(), egui::Stroke::new(1.8, col)));
+    let tip_pt = pts[pts.len() - 1];
+    let head = [tip_pt + egui::vec2(dir * 0.5, 4.5), tip_pt + egui::vec2(dir * 4.0, -1.0), tip_pt + egui::vec2(dir * -4.0, 0.5)];
+    p.add(egui::Shape::convex_polygon(vec![head[0], head[1], head[2]], col, egui::Stroke::NONE));
+    if enabled {
+        r.on_hover_text(tip)
+    } else {
+        r.on_hover_text(format!("{tip} — nothing to {}", if redo { "redo" } else { "undo" }))
+    }
 }

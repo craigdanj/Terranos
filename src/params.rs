@@ -238,6 +238,11 @@ fn p(
 }
 
 impl Params {
+    /// Position of `p` in `all` (the index MIDI learn and undo use).
+    pub fn index_of(&self, p: &P) -> Option<usize> {
+        self.all.iter().position(|q| Arc::ptr_eq(q, p))
+    }
+
     pub fn new(factory_tables: usize) -> Result<Self, Error> {
         let table_count = factory_tables + MAX_USER_TABLES;
         let mut all = vec![];

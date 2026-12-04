@@ -27,6 +27,37 @@ pub struct Shared {
     pub bank_in: Mutex<Option<Arc<Bank>>>,
     /// Audio → UI: the bank that was replaced, dropped on the UI thread.
     pub bank_out: Mutex<Option<Arc<Bank>>>,
+    /// MIDI learn: index + 1 of the parameter waiting for a controller (0 = none)…
+    learn_target: AtomicI32,
+    /// …and whether that knob is logarithmic (cutoff, rates, times).
+    learn_log: AtomicBool,
+    /// Controller number → learned parameter.
+    cc_map: CcMap,
+}
+
+/// One entry per MIDI controller number: 0 = not mapped, otherwise
+/// `param index + 1`, with `LOG_FLAG` set for logarithmic knobs.
+pub struct CcMap([AtomicU32; 128]);
+
+const LOG_FLAG: u32 = 1 << 24;
+
+impl Default for CcMap {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| AtomicU32::new(0)))
+    }
+}
+
+/// A learned controller: CC number, parameter index, logarithmic response.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CcMapping {
+    pub cc: u8,
+    pub param: usize,
+    pub log: bool,
+}
+
+/// Controllers that can't be learned: MIDI channel-mode messages.
+pub fn learnable(cc: u8) -> bool {
+    cc < 120
 }
 
 fn st(a: &AtomicU32, v: f32) {
@@ -110,6 +141,82 @@ impl Shared {
         if let Ok(mut out) = self.bank_out.try_lock() {
             out.take();
         }
+    }
+
+    // --- MIDI learn
+
+    /// Start learning: the next controller that moves is linked to `param`.
+    pub fn start_learn(&self, param: usize, log: bool) {
+        self.learn_log.store(log, Relaxed);
+        self.learn_target.store(param as i32 + 1, Relaxed);
+    }
+
+    pub fn cancel_learn(&self) {
+        self.learn_target.store(0, Relaxed);
+    }
+
+    /// The parameter waiting for a controller, if any.
+    pub fn learning(&self) -> Option<usize> {
+        let t = self.learn_target.load(Relaxed);
+        (t > 0).then(|| t as usize - 1)
+    }
+
+    /// Link `cc` to `param` (replacing any controller already linked to it).
+    pub fn set_cc(&self, cc: u8, param: usize, log: bool) {
+        if !learnable(cc) {
+            return;
+        }
+        self.forget_param(param);
+        self.cc_map.0[cc as usize].store((param as u32 + 1) | if log { LOG_FLAG } else { 0 }, Relaxed);
+    }
+
+    pub fn clear_cc(&self, cc: u8) {
+        if let Some(a) = self.cc_map.0.get(cc as usize) {
+            a.store(0, Relaxed);
+        }
+    }
+
+    /// Remove whatever controller is linked to `param`.
+    pub fn forget_param(&self, param: usize) {
+        for a in &self.cc_map.0 {
+            let v = a.load(Relaxed);
+            if v != 0 && ((v & !LOG_FLAG) - 1) as usize == param {
+                a.store(0, Relaxed);
+            }
+        }
+    }
+
+    pub fn cc_mapping(&self, cc: u8) -> Option<CcMapping> {
+        let v = self.cc_map.0.get(cc as usize)?.load(Relaxed);
+        (v != 0).then(|| CcMapping { cc, param: ((v & !LOG_FLAG) - 1) as usize, log: v & LOG_FLAG != 0 })
+    }
+
+    /// The controller linked to `param`, if any.
+    pub fn cc_for_param(&self, param: usize) -> Option<u8> {
+        (0..128u8).find(|&cc| self.cc_mapping(cc).is_some_and(|m| m.param == param))
+    }
+
+    pub fn cc_mappings(&self) -> Vec<CcMapping> {
+        (0..128u8).filter_map(|cc| self.cc_mapping(cc)).collect()
+    }
+
+    pub fn clear_all_cc(&self) {
+        for a in &self.cc_map.0 {
+            a.store(0, Relaxed);
+        }
+    }
+
+    /// Audio thread: a controller moved. Completes a pending learn, then
+    /// returns the mapping to apply (if the controller is learned).
+    pub fn take_cc(&self, cc: u8) -> Option<CcMapping> {
+        if !learnable(cc) {
+            return None;
+        }
+        let t = self.learn_target.load(Relaxed);
+        if t > 0 && self.learn_target.compare_exchange(t, 0, Relaxed, Relaxed).is_ok() {
+            self.set_cc(cc, t as usize - 1, self.learn_log.load(Relaxed));
+        }
+        self.cc_mapping(cc)
     }
 
     // --- UI side
