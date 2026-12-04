@@ -11,6 +11,7 @@
 #[cfg(feature = "standalone")]
 pub mod audio;
 pub mod dsp;
+pub mod mseg;
 pub mod params;
 pub mod presets;
 pub mod render;

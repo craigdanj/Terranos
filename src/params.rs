@@ -8,9 +8,9 @@ use std::sync::Arc;
 pub type P = Arc<Parameter>;
 
 /// Modulation sources, in matrix-row order.
-pub const SOURCES: [&str; 13] = [
+pub const SOURCES: [&str; 15] = [
     "ENV 2", "ENV 3", "LFO 1", "LFO 2", "VELO", "KEY", "WHEEL", "AFTER", "RAND", "M1", "M2", "M3",
-    "M4",
+    "M4", "MSEG1", "MSEG2",
 ];
 pub const SRC_ENV2: usize = 0;
 pub const SRC_ENV3: usize = 1;
@@ -22,6 +22,8 @@ pub const SRC_WHEEL: usize = 6;
 pub const SRC_AFTER: usize = 7;
 pub const SRC_RAND: usize = 8;
 pub const SRC_MACRO: usize = 9;
+/// MSEG 1 and 2 (appended, so older presets' matrix routes keep their numbers).
+pub const SRC_MSEG: usize = 13;
 
 /// Modulation destinations, in matrix-column order.
 pub const DESTS: [&str; 14] = [
@@ -189,6 +191,24 @@ pub struct LfoParams {
     pub div: P,
 }
 
+/// Most points an MSEG curve can have.
+pub const MSEG_POINTS: usize = 16;
+pub const MSEG_MODES: [&str; 2] = ["ENV", "LOOP"];
+
+/// A drawable modulator: `points` points (x 0..1 time, y 0..1 level) joined by
+/// segments; `curve[i]` bends the segment that starts at point i (−1..1).
+pub struct MsegParams {
+    pub mode: P,
+    /// Length of one pass in seconds (when not synced).
+    pub time: P,
+    pub sync: P,
+    pub div: P,
+    pub points: P,
+    pub x: Vec<P>,
+    pub y: Vec<P>,
+    pub curve: Vec<P>,
+}
+
 pub struct Params {
     pub eng: [EngineParams; 2],
     pub noise: P,
@@ -198,6 +218,7 @@ pub struct Params {
     pub velocity: P,
     pub env: [EnvParams; 2],
     pub lfo: [LfoParams; 2],
+    pub mseg: [MsegParams; 2],
     pub macros: [P; 4],
     /// `matrix[src * ND + dst]`, −1..=1.
     pub matrix: Vec<P>,
@@ -364,6 +385,31 @@ impl Params {
             })
         };
         let lfos = [lfo(a, 0, 0.0, 0.8)?, lfo(a, 1, 1.0, 5.0)?];
+        // MSEG 1: an attack–decay envelope; MSEG 2: a looping rise-and-fall
+        let mseg = |a: &mut Vec<P>, i: usize, mode: f32, div: f32, pts: &[(f32, f32, f32)]| -> Result<MsegParams, Error> {
+            let k = |n: &str| format!("mseg{}.{n}", i + 1);
+            let (mut x, mut y, mut curve) = (vec![], vec![], vec![]);
+            for j in 0..MSEG_POINTS {
+                let (dx, dy, dc) = pts.get(j).copied().unwrap_or((1.0, 0.0, 0.0));
+                x.push(p(a, &k(&format!("p{}.x", j + 1)), "Point time", 0.0, 1.0, dx, "")?);
+                y.push(p(a, &k(&format!("p{}.y", j + 1)), "Point level", 0.0, 1.0, dy, "")?);
+                curve.push(p(a, &k(&format!("p{}.curve", j + 1)), "Segment curve", -1.0, 1.0, dc, "")?);
+            }
+            Ok(MsegParams {
+                mode: p(a, &k("mode"), "Mode", 0.0, 1.0, mode, "")?,
+                time: p(a, &k("time"), "Time", 0.02, 30.0, 1.0, "s")?,
+                sync: p(a, &k("sync"), "Tempo sync", 0.0, 1.0, 0.0, "")?,
+                div: p(a, &k("div"), "Sync length", 0.0, 15.0, div, "")?,
+                points: p(a, &k("points"), "Points", 2.0, MSEG_POINTS as f32, pts.len() as f32, "")?,
+                x,
+                y,
+                curve,
+            })
+        };
+        let msegs = [
+            mseg(a, 0, 0.0, 2.0, &[(0.0, 0.0, -0.3), (0.06, 1.0, -0.5), (0.4, 0.45, -0.4), (1.0, 0.0, 0.0)])?,
+            mseg(a, 1, 1.0, 2.0, &[(0.0, 0.0, -0.4), (0.5, 1.0, 0.4), (1.0, 0.0, 0.0)])?,
+        ];
         let macros = [
             p(a, "macro1", "Macro 1", 0.0, 1.0, 0.0, "")?,
             p(a, "macro2", "Macro 2", 0.0, 1.0, 0.0, "")?,
@@ -469,6 +515,7 @@ impl Params {
             velocity,
             env: envs,
             lfo: lfos,
+            mseg: msegs,
             macros,
             matrix,
             mode,

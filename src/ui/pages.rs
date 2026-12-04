@@ -53,6 +53,66 @@ fn lfo_rate(
     }
 }
 
+/// MSEG controls: mode, time (or synced length) and the shape presets menu.
+fn mseg_controls(ui: &mut Ui, m: &MsegParams, d: f32, params: &Params, shared: &crate::dsp::shared::Shared) {
+    if m.sync.get() > 0.5 {
+        div_knob(&m.div, "TIME", d, col::MOD).show(ui, params, shared);
+    } else {
+        knob(&m.time, "TIME", d, col::MOD)
+            .log()
+            .fmt(|v| if v < 1.0 { format!("{:.0} ms", v * 1000.0) } else { format!("{v:.2} s") })
+            .show(ui, params, shared);
+    }
+}
+
+fn mseg_options(ui: &mut Ui, m: &MsegParams) {
+    ui.horizontal(|ui| {
+        segmented(ui, &m.mode, &MSEG_MODES, col::MOD, 50.0)
+            .on_hover_text("ENV: play once per note and hold the last point · LOOP: repeat like an LFO");
+        switch(ui, &m.sync, col::MOD).on_hover_text("Lock the length to the tempo");
+        crug::caption(ui, "SYNC");
+        ui.menu_button("SHAPES", |ui| {
+            for (name, shape) in crate::mseg::presets() {
+                if ui.button(name).clicked() {
+                    shape.store(m);
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Start from a ready-made shape");
+    });
+}
+
+/// Playhead of MSEG `i` for the last-played voice, when a note is sounding.
+fn mseg_playhead(shared: &crate::dsp::shared::Shared, i: usize) -> Option<f32> {
+    shared.is_live().then(|| shared.mseg_pos(i))
+}
+
+/// The large MSEG module on the MOD page.
+fn mseg_module(app: &mut App, ui: &mut Ui) {
+    let (params, shared) = (app.params.clone(), app.shared.clone());
+    let tab_cell = std::cell::Cell::new(app.mseg_tab.min(1));
+    Module::new("MSEG")
+        .header(|ui| {
+            let mut t = tab_cell.get();
+            ui.add(Segmented::new(&mut t, &["MSEG 1", "MSEG 2"]).accent(col::MOD).segment_width(64.0).height(24.0));
+            tab_cell.set(t);
+        })
+        .show(ui, |ui| {
+        let tab = tab_cell.get();
+        mseg_options(ui, &params.mseg[tab]);
+        let m = &params.mseg[tab];
+        ui.horizontal_top(|ui| {
+            super::mseg_editor::mseg_editor(ui, m, Vec2::new(740.0, 100.0), col::MOD, mseg_playhead(&shared, tab));
+            ui.vertical(|ui| {
+                mseg_controls(ui, m, 46.0, &params, &shared);
+            });
+        });
+    });
+    app.mseg_tab = tab_cell.get();
+}
+
 // ===========================================================================
 // SYNTH
 // ===========================================================================
@@ -283,9 +343,9 @@ fn modulators_module(app: &mut App, ui: &mut Ui) {
     Module::new("MODULATORS").show(ui, |ui| {
         let mut t = tab_cell.get();
         ui.add(
-            Segmented::new(&mut t, &["ENV 2", "ENV 3", "LFO 1", "LFO 2"])
+            Segmented::new(&mut t, &["ENV 2", "ENV 3", "LFO 1", "LFO 2", "MSEG 1", "MSEG 2"])
                 .accent(col::MOD)
-                .segment_width(82.0)
+                .segment_width(58.0)
                 .height(28.0),
         );
         tab_cell.set(t);
@@ -308,6 +368,14 @@ fn modulators_module(app: &mut App, ui: &mut Ui) {
                         (1.0, Color32::WHITE),
                     ]));
                 });
+            }
+            4 | 5 => {
+                let m = &params.mseg[tab - 4];
+                ui.horizontal_top(|ui| {
+                    super::mseg_editor::mseg_editor(ui, m, Vec2::new(270.0, 96.0), col::MOD, mseg_playhead(&shared, tab - 4));
+                    mseg_controls(ui, m, 40.0, &params, &shared);
+                });
+                mseg_options(ui, m);
             }
             _ => {
                 let l = tab - 2;
@@ -462,7 +530,7 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
         Module::new("MODULATION MATRIX").show(ui, |ui| {
             let mut m: Vec<Vec<f32>> = (0..NS).map(|s| (0..ND).map(|d| params.amount(s, d).get()).collect()).collect();
             let before = m.clone();
-            ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(62.0, 24.0)).accent(col::MOD));
+            ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(62.0, 20.0)).accent(col::MOD));
             for s in 0..NS {
                 for d in 0..ND {
                     if m[s][d] != before[s][d] {
@@ -476,14 +544,14 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
             Module::new("SOURCES").show(ui, |ui| {
                 ui.set_min_width(250.0);
                 let live = shared.is_live();
-                ui.spacing_mut().item_spacing.y = 9.0;
+                ui.spacing_mut().item_spacing.y = 6.0;
                 for (s, name) in SOURCES.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.add_sized([46.0, 16.0], egui::Label::new(egui::RichText::new(*name).small()));
                         let v = if live { shared.source(s) } else { 0.0 };
                         let bip = matches!(s, SRC_LFO1 | SRC_LFO2 | SRC_KEY | SRC_RAND);
                         let level = if bip { (v + 1.0) * 0.5 } else { v };
-                        let c = if s >= SRC_MACRO { col::MACRO } else { col::MOD };
+                        let c = if (SRC_MACRO..SRC_MACRO + 4).contains(&s) { col::MACRO } else { col::MOD };
                         ui.add(Meter::new(level).horizontal().size(Vec2::new(170.0, 9.0)).colors([(0.0, c), (0.8, c), (1.0, Color32::WHITE)]));
                     });
                 }
@@ -491,40 +559,8 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
         });
     });
     ui.horizontal_top(|ui| {
-        for e in 0..2 {
-            Module::new(if e == 0 { "ENV 2" } else { "ENV 3" })
-                .id_salt(("menv", e))
-                .show(ui, |ui| {
-                    envelope(ui, &params.env[e], Vec2::new(280.0, 104.0), col::MOD);
-                });
-        }
-        for l in 0..2 {
-            let lp = &params.lfo[l];
-            Module::new(if l == 0 { "LFO 1" } else { "LFO 2" })
-                .id_salt(("mlfo", l))
-                .show(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        let shape = idx(&lp.shape).min(5);
-                        ui.add(
-                            LfoDisplay::new(
-                                LfoShape::ALL[shape],
-                                app.time * lfo_hz(lp, shared.tempo()),
-                            )
-                            .size(Vec2::new(170.0, 72.0))
-                            .accent(col::MOD),
-                        );
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            lfo_rate(ui, lp, 38.0, &params, &shared);
-                            ui.horizontal(|ui| {
-                                switch(ui, &lp.sync, col::MOD);
-                                crug::caption(ui, "SYNC");
-                            });
-                        });
-                    });
-                    segmented(ui, &lp.shape, &LFO_SHAPES, col::MOD, 37.0);
-                });
-        }
+        mseg_module(app, ui);
+        modulators_module(app, ui);
     });
     keys_module(app, ui);
 }

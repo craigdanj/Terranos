@@ -414,7 +414,7 @@ easy to adjust.
 
 ### 5.5 Modulators
 
-The **MODULATORS** panel edits the four time-based modulation sources. Pick
+The **MODULATORS** panel edits the six time-based modulation sources. Pick
 one with the tabs at the top.
 
 **ENV 2 and ENV 3** are extra envelopes with the same controls as the amp
@@ -437,7 +437,12 @@ vibrato, wobbles and slow evolving motion.
 Each voice has its own LFOs, so held chords can move independently when RETRIG
 is off.
 
-The envelopes and LFOs do nothing until they're routed somewhere. See
+**MSEG 1 and MSEG 2** are shapes you draw yourself (see
+[MSEG panel](#mseg-panel) on the MOD page for the full editor). The SYNTH page
+shows a compact version of the same editor with its **TIME** knob, the
+ENV/LOOP mode, **SYNC** and the **SHAPES** menu.
+
+The envelopes, LFOs and MSEGs do nothing until they're routed somewhere. See
 [Modulation in depth](#6-modulation-in-depth).
 
 ### 5.6 Macros
@@ -543,6 +548,7 @@ with a slider:
 | **AFTER** | 0 → 1 | Channel aftertouch from a MIDI keyboard |
 | **RAND** | −1 ↔ +1 | A new random value for every note |
 | **M1–M4** | 0 → 1 | The four macro knobs |
+| **MSEG1, MSEG2** | 0 → 1 | The drawn shapes; restart with each note |
 
 ### Destinations and how far +100 % goes
 
@@ -593,15 +599,51 @@ in orange for negative amounts.
 
 ### Sources panel
 
-Live meters for all 13 sources, showing what each is doing for the most
+Live meters for all 15 sources, showing what each is doing for the most
 recently played note. It's useful for checking that an LFO is moving, or
 how velocity and aftertouch arrive from your keyboard. Bipolar sources rest
 in the middle.
 
-### Envelope and LFO panels
+### MSEG panel
 
-The same ENV 2, ENV 3, LFO 1 and LFO 2 controls as on the SYNTH page, all
-visible at once, including each LFO's **SYNC** switch.
+An MSEG (multi-segment envelope generator) is a modulation shape you draw.
+Use it as an envelope with as many stages as you like, or as an LFO with any
+shape: a rhythmic gate, a stepped sequence, a bounce, a slow swell.
+
+![MSEG editor](guide/mseg.png)
+
+Choose **MSEG 1** or **MSEG 2** with the tabs in the panel header.
+
+| Action | What it does |
+|---|---|
+| Click empty space | Add a point (up to 16) |
+| Drag a point | Move it. The first and last points stay at the start and end and only move up and down. Points can't pass their neighbours |
+| Drag a small diamond ◆ | Bend the segment it sits on: up for a curve that bulges up, down for one that sags. Double-click a diamond to straighten it |
+| Double-click or right-click a point | Delete it |
+| Hold **Shift** while dragging | Snap to a 1/16 grid in time and level |
+
+Two points at the same time make a vertical jump, which is how the **Square**
+and **Steps** shapes are built.
+
+| Control | What it does |
+|---|---|
+| **ENV / LOOP** | **ENV** plays the shape once per note and then holds its last point. **LOOP** repeats it for as long as the note lasts, like an LFO |
+| **TIME** | How long one pass takes, 20 ms to 30 s |
+| **SYNC** | Lock the length to the tempo. TIME then picks a note length, from 4 bars to 1/32 |
+| **SHAPES** | Start from a ready-made shape: Envelope, Triangle, Ramp up, Ramp down, Pluck, Swell, Square, Steps, Bounce or Flat |
+
+Every note starts its MSEGs from the beginning (legato notes in LEGATO mode
+carry on). While a note sounds, a white line shows where the last-played
+note is in the shape. Edits are ordinary parameter changes, so **undo**
+works on them and they are saved in presets and plugin projects.
+
+The MSEGs output 0 → 1. Route them in the matrix (rows **MSEG1** and
+**MSEG2**) or from any knob's right-click menu.
+
+### Envelope and LFO panel
+
+The **MODULATORS** panel next to the MSEG has the same ENV 2, ENV 3, LFO 1,
+LFO 2 and MSEG tabs as on the SYNTH page.
 
 ---
 
@@ -976,7 +1018,7 @@ instrument track.
 
 ### Automation
 
-All of Terranos's parameters (338) can be automated. They're grouped by
+All of Terranos's parameters (473) can be automated. They're grouped by
 section and named so they're easy to find in a host's list, for example
 *Engine 1 Position*, *Filter 1 Cutoff*, *Mod LFO 1 > F1 CUT*,
 *Arpeggiator On* and *Arp Step 3 Velocity*. Changes you make in Terranos's
@@ -1163,12 +1205,13 @@ read or change saved settings.
 | Unison | 7 oscillators per engine |
 | Factory wavetables | 12 tables × 32 frames |
 | Imported wavetables | 16 tables × up to 256 frames |
-| Modulation | 13 sources × 14 destinations |
+| Modulation | 15 sources × 14 destinations |
+| MSEG | 2 shapes, 2–16 points each, 20 ms – 30 s or 4 bars – 1/32 synced |
 | Envelope times | 1 ms – 8 s |
 | LFO rate | 0.02 – 20 Hz, or 4 bars – 1/32 synced |
 | Delay time | 10 ms – 2 s, or up to 4 s synced |
 | Tempo (desktop) | 40 – 240 BPM |
 | Arpeggiator | 16 steps, 1–4 octaves, up to 32 held keys |
 | Plugin formats | CLAP, VST3, AU (macOS) |
-| Plugin parameters | 338 |
+| Plugin parameters | 473 |
 | Keyboard range | C2 – C7 on screen; full MIDI range via MIDI or Z/X |

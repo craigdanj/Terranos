@@ -6,6 +6,7 @@
 
 mod analysis;
 mod controls;
+mod mseg_editor;
 pub mod history;
 mod pages;
 #[cfg(feature = "standalone")]
@@ -105,6 +106,7 @@ pub struct App {
     pub table_names: Vec<String>,
     pub page: usize,
     pub mod_tab: usize,
+    pub mseg_tab: usize,
     presets: Vec<Preset>,
     preset: usize,
     show_settings: bool,
@@ -184,6 +186,7 @@ impl App {
             analysis: Analysis::default(),
             page,
             mod_tab: 0,
+            mseg_tab: 0,
             presets,
             preset: index,
             show_settings: false,

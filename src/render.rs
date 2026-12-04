@@ -608,4 +608,42 @@ mod tests {
         let diff: f32 = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum();
         assert!(diff > 1.0);
     }
+
+    #[test]
+    fn mseg_shapes_a_note_as_loop_and_envelope() {
+        use crate::dsp::build_engine;
+        use crate::mseg::{presets, Shape};
+        use crate::params::{D_LEVEL, SRC_MSEG};
+        let bank = Arc::new(factory_bank().unwrap());
+        let params = Arc::new(Params::new(bank.tables.len()).unwrap());
+        // MSEG 2 loops a square every 0.2 s and gates engine 1's level
+        let sq = presets().into_iter().find(|p| p.0 == "Square").unwrap().1;
+        sq.store(&params.mseg[1]);
+        params.mseg[1].time.set(0.2).unwrap();
+        params.eng[0].level.set(0.0).unwrap();
+        params.amount(SRC_MSEG + 1, D_LEVEL[0]).set(1.0).unwrap();
+        // MSEG 1 stays a one-shot: a 0.1 s ramp up that then holds
+        Shape::from_points(&[(0.0, 0.0, 0.0), (1.0, 1.0, 0.0)]).store(&params.mseg[0]);
+        params.mseg[0].time.set(0.1).unwrap();
+        let shared = Arc::new(Shared::default());
+        let mut engine = build_engine(&params, &bank, &shared, None).unwrap();
+        engine.prepare(ProcessSpec { sample_rate: 48_000.0, max_block_frames: 240, channels: 2 }).unwrap();
+        let mut rms = vec![];
+        let mut held = vec![];
+        for b in 0..200 {
+            let mut buf = vec![0.0; 480];
+            let ev = if b == 0 { vec![Event { frame: 0, message: MidiMessage::NoteOn { channel: 0, note: 57, velocity: 100 } }] } else { vec![] };
+            engine.process(&mut buf, &ev).unwrap();
+            rms.push((buf.iter().map(|x| x * x).sum::<f32>() / 480.0).sqrt());
+            held.push(shared.source(SRC_MSEG));
+        }
+        // 5 ms blocks: the square is high for blocks 0..20 of each 40
+        let on: f32 = (45..55).map(|b| rms[b]).sum();
+        let off: f32 = (65..75).map(|b| rms[b]).sum();
+        assert!(on > 10.0 * off.max(1e-6), "on {on} off {off}");
+        let on2: f32 = (125..135).map(|b| rms[b]).sum();
+        assert!(on2 > 10.0 * off.max(1e-6), "loops: {on2}");
+        assert!((held[10] - 0.55).abs() < 0.06, "ramp {}", held[10]);
+        assert!((held[150] - 1.0).abs() < 1e-6, "holds at the end");
+    }
 }
