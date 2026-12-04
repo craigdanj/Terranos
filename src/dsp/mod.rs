@@ -1,6 +1,7 @@
 //! Audio graph: `TerranosSynth → Drive → Chorus → Phaser → Delay → Reverb → Master`.
 //! The five FX are Soniclaw `AutomatedEffect`s sharing the app's parameters.
 
+pub mod arp;
 pub mod delay;
 pub mod parts;
 pub mod shared;
@@ -9,7 +10,9 @@ pub mod synth;
 use crate::params::{Params, FX_DELAY, FX_KINDS, FX_PREFIX, P};
 use crate::wavetables::Bank;
 use shared::Shared;
-use soniclaw::core::{AudioBuffer, AudioProcessor, Error, ProcessContext, ProcessSpec, SmoothedValue};
+use soniclaw::core::{
+    AudioBuffer, AudioProcessor, Error, ProcessContext, ProcessSpec, SmoothedValue,
+};
 use soniclaw::dsp::AutomatedEffect;
 use soniclaw::engine::Engine;
 use std::sync::Arc;
@@ -90,7 +93,11 @@ impl AudioProcessor for Master {
             for s in f.iter_mut() {
                 // gentle soft-clip above ~-3 dBFS so stacked voices can't hard-clip harshly
                 let x = *s * g;
-                *s = if x.abs() < 0.7 { x } else { x.signum() * (0.7 + 0.3 * ((x.abs() - 0.7) / 0.3).tanh()) };
+                *s = if x.abs() < 0.7 {
+                    x
+                } else {
+                    x.signum() * (0.7 + 0.3 * ((x.abs() - 0.7) / 0.3).tanh())
+                };
             }
             let (l, r) = (f[0], f[ch.min(2) - 1]);
             pl = pl.max(l.abs());
@@ -105,20 +112,47 @@ impl AudioProcessor for Master {
 
 /// Build a fresh, unprepared engine. FX reuse the app's parameter handles so
 /// state survives device restarts.
-pub fn build_engine(params: &Arc<Params>, bank: &Arc<Bank>, shared: &Arc<Shared>, tap: Option<TapProducer>) -> Result<Engine, Error> {
+pub fn build_engine(
+    params: &Arc<Params>,
+    bank: &Arc<Bank>,
+    shared: &Arc<Shared>,
+    tap: Option<TapProducer>,
+) -> Result<Engine, Error> {
     let mut engine = Engine::default();
-    engine.push(TerranosSynth::new(params.clone(), bank.clone(), shared.clone()));
+    engine.push(TerranosSynth::new(
+        params.clone(),
+        bank.clone(),
+        shared.clone(),
+    ));
     for i in 0..5 {
         let fx = if i == FX_DELAY {
             let p = &params.fx[i];
-            Fx::Delay(Box::new(delay::PingPong::new(p[0].clone(), p[1].clone(), p[2].clone(), p[3].clone(), p[4].clone())))
+            Fx::Delay(Box::new(delay::PingPong::new(
+                p[0].clone(),
+                p[1].clone(),
+                p[2].clone(),
+                p[3].clone(),
+                p[4].clone(),
+                params.delay_sync.clone(),
+                params.delay_div.clone(),
+                shared.clone(),
+            )))
         } else {
             let mut fx = AutomatedEffect::new(FX_KINDS[i], FX_PREFIX[i])?;
             fx.reuse_parameters(&params.fx[i])?;
             Fx::Auto(Box::new(fx))
         };
-        engine.push(FxSlot { fx, on: params.fx_on[i].clone(), was_on: false });
+        engine.push(FxSlot {
+            fx,
+            on: params.fx_on[i].clone(),
+            was_on: false,
+        });
     }
-    engine.push(Master { volume: params.volume.clone(), smooth: SmoothedValue::new(0.5, 960), shared: shared.clone(), tap });
+    engine.push(Master {
+        volume: params.volume.clone(),
+        smooth: SmoothedValue::new(0.5, 960),
+        shared: shared.clone(),
+        tap,
+    });
     Ok(engine)
 }
