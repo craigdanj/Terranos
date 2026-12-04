@@ -371,6 +371,52 @@ mod tests {
     }
 
     #[test]
+    fn midi_learn_links_a_controller() {
+        use crate::dsp::build_engine;
+        let bank = Arc::new(factory_bank().unwrap());
+        let params = Arc::new(Params::new(bank.tables.len()).unwrap());
+        let shared = Arc::new(Shared::default());
+        let mut engine = build_engine(&params, &bank, &shared, None).unwrap();
+        engine.prepare(ProcessSpec { sample_rate: 48_000.0, max_block_frames: 256, channels: 2 }).unwrap();
+        let cut = params.index_of(&params.filt[0].cutoff).unwrap();
+        assert_eq!(shared.learning(), None, "nothing is waiting at start-up");
+        let cc = |n: u8, v: u8| Event { frame: 0, message: MidiMessage::ControlChange { channel: 3, controller: n, value: v } };
+        let mut buf = vec![0.0; 512];
+        // learn: the next controller to move (on any channel) is linked
+        shared.start_learn(cut, true);
+        engine.process(&mut buf, &[cc(74, 0)]).unwrap();
+        assert_eq!(shared.learning(), None);
+        assert_eq!(shared.cc_for_param(cut), Some(74));
+        assert!((params.filt[0].cutoff.get() - 20.0).abs() < 0.01);
+        engine.process(&mut buf, &[cc(74, 127)]).unwrap();
+        assert!((params.filt[0].cutoff.get() - 20_000.0).abs() < 1.0);
+        engine.process(&mut buf, &[cc(74, 64)]).unwrap();
+        let mid = params.filt[0].cutoff.get();
+        assert!(mid > 500.0 && mid < 800.0, "log response puts the middle near 640 Hz, got {mid}");
+        // relearning the same knob moves it to the new controller; a learned CC 1
+        // drives the knob instead of the mod wheel
+        shared.start_learn(cut, true);
+        engine.process(&mut buf, &[cc(1, 0)]).unwrap();
+        assert_eq!(shared.cc_for_param(cut), Some(1));
+        assert!(shared.cc_mapping(74).is_none());
+        params.wheel.set(0.5).unwrap();
+        engine.process(&mut buf, &[cc(1, 127)]).unwrap();
+        assert_eq!(params.wheel.get(), 0.5);
+        // channel-mode messages can't be learned
+        let vol = params.index_of(&params.volume).unwrap();
+        shared.start_learn(vol, false);
+        engine.process(&mut buf, &[cc(123, 0)]).unwrap();
+        assert_eq!(shared.learning(), Some(vol));
+        shared.cancel_learn();
+        // the map survives a save/load by parameter ID
+        let saved = crate::presets::export_midi_map(&params, &shared);
+        assert_eq!(saved, vec![crate::presets::MidiMapEntry { cc: 1, param: "f1.cutoff".into(), log: true }]);
+        let other = Shared::default();
+        crate::presets::import_midi_map(&params, &other, &saved);
+        assert_eq!(other.cc_for_param(cut), Some(1));
+    }
+
+    #[test]
     fn modulation_matrix_changes_output() {
         let bank = Arc::new(factory_bank().unwrap());
         let params = Arc::new(Params::new(bank.tables.len()).unwrap());

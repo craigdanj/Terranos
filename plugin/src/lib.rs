@@ -90,6 +90,9 @@ struct SavedState {
     version: u32,
     preset_name: String,
     sound: Preset,
+    /// MIDI-learn links, saved with the project.
+    #[serde(default)]
+    midi_map: Vec<presets::MidiMapEntry>,
 }
 
 /// Audio-thread state.
@@ -325,6 +328,7 @@ impl Instance {
             version: 1,
             preset_name: name.clone(),
             sound: presets::capture(&self.params, &bank, &name),
+            midi_map: presets::export_midi_map(&self.params, &self.shared),
         };
         serde_json::to_string(&state).ok()
     }
@@ -340,6 +344,7 @@ impl Instance {
             return false;
         };
         presets::apply_with_bank(&self.params, &bank, &state.sound);
+        presets::import_midi_map(&self.params, &self.shared, &state.midi_map);
         if let Ok(mut n) = self.preset_name.lock() {
             *n = state.preset_name;
         }

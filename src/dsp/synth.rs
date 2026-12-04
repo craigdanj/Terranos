@@ -374,6 +374,22 @@ impl TerranosSynth {
         }
     }
 
+    /// MIDI learn: complete a pending learn and apply a learned controller.
+    /// Returns true if `cc` is linked to a parameter.
+    fn learned_cc(&mut self, cc: u8, value: u8) -> bool {
+        let Some(m) = self.shared.take_cc(cc) else { return false };
+        let Some(p) = self.params.all.get(m.param) else { return false };
+        let info = p.info();
+        let x = value as f32 / 127.0;
+        let v = if m.log && info.min > 0.0 {
+            info.min * (info.max / info.min).powf(x)
+        } else {
+            info.min + (info.max - info.min) * x
+        };
+        let _ = p.set(v);
+        true
+    }
+
     fn arp_event(&mut self, e: ArpEvent) {
         match e {
             ArpEvent::On(n, v) => self.note_on(n, v),
@@ -424,6 +440,8 @@ impl TerranosSynth {
             }
             MidiMessage::PitchBend { value, .. } => self.bend = (value as f32 - 8192.0) / 8192.0,
             MidiMessage::ChannelPressure { value, .. } => self.after = value as f32 / 127.0,
+            // a learned controller drives its parameter (and nothing else)
+            MidiMessage::ControlChange { controller, value, .. } if self.learned_cc(controller, value) => {}
             MidiMessage::ControlChange {
                 controller: 1,
                 value,

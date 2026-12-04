@@ -6,7 +6,10 @@
 
 mod analysis;
 mod controls;
+pub mod history;
 mod pages;
+#[cfg(feature = "standalone")]
+pub mod settings;
 #[cfg(feature = "standalone")]
 pub mod standalone;
 
@@ -16,6 +19,7 @@ use crate::params::{idx, Params};
 use crate::presets::{self, Preset};
 use crate::wavetables::{self, Bank, Builder};
 use analysis::Analysis;
+use history::History;
 use crug::prelude::*;
 use egui::{Align, Key, Layout, Vec2};
 use std::path::PathBuf;
@@ -41,6 +45,10 @@ pub trait Host {
     /// Draw the settings window's contents; returns a status message to show.
     fn settings_ui(&mut self, _ui: &mut egui::Ui) -> Option<String> {
         None
+    }
+    /// Names of the audio output and MIDI input in use (desktop app), for saving.
+    fn device_names(&self) -> (Option<String>, Option<String>) {
+        (None, None)
     }
     /// Tempo comes from a plugin host.
     fn host_clock(&self) -> bool {
@@ -115,6 +123,9 @@ pub struct App {
     pub time: f32,
     /// Recent TAP presses (seconds since start).
     taps: Vec<f32>,
+    pub history: History,
+    /// Parameter that was waiting for MIDI learn last frame.
+    learning: Option<usize>,
 }
 
 /// Apply Terranos's crug theme to a context.
@@ -163,6 +174,7 @@ impl App {
             Some("fx") => 3,
             _ => 0,
         };
+        let history = History::new(&params);
         Self {
             table_names: bank.names(),
             params,
@@ -188,7 +200,59 @@ impl App {
             started: Instant::now(),
             time: 0.0,
             taps: vec![],
+            history,
+            learning: None,
         }
+    }
+
+    pub fn undo(&mut self) {
+        self.message = if self.history.undo(&self.params) { "Undo".into() } else { "Nothing to undo".into() };
+    }
+
+    pub fn redo(&mut self) {
+        self.message = if self.history.redo(&self.params) { "Redo".into() } else { "Nothing to redo".into() };
+    }
+
+    /// ⌘Z / Ctrl+Z undo, ⇧⌘Z / Ctrl+Y redo, Esc cancels MIDI learn.
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return; // text fields have their own undo
+        }
+        use egui::{KeyboardShortcut, Modifiers};
+        let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+        let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+        // check the longer shortcut first: ⇧⌘Z also matches ⌘Z
+        let (r, u) = ctx.input_mut(|i| (i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y), i.consume_shortcut(&undo)));
+        if r {
+            self.redo();
+        } else if u {
+            self.undo();
+        }
+        if self.shared.learning().is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.shared.cancel_learn();
+            self.message = "MIDI learn cancelled".into();
+        }
+    }
+
+    /// Report when a MIDI learn completes.
+    fn learn_status(&mut self) {
+        let now = self.shared.learning();
+        if let Some(i) = self.learning {
+            if now.is_none() {
+                if let (Some(cc), Some(p)) = (self.shared.cc_for_param(i), self.params.all.get(i)) {
+                    self.message = format!("MIDI CC {cc} now controls {}", p.info().name);
+                }
+            }
+        }
+        if let Some(i) = now {
+            if self.learning != now {
+                if let Some(p) = self.params.all.get(i) {
+                    self.message = format!("MIDI learn: move a control on your MIDI device for {} (Esc cancels)", p.info().name);
+                }
+            }
+        }
+        self.learning = now;
     }
 
     /// Tap tempo: average the last few intervals.
@@ -450,7 +514,7 @@ impl App {
                 .get(self.preset)
                 .map(|p| format!("{}   ·   {}", p.name, p.category))
                 .unwrap_or_default();
-            match PresetBar::new(&name).width(340.0).show(ui) {
+            match PresetBar::new(&name).width(260.0).show(ui) {
                 Some(PresetAction::Next) => {
                     self.load_preset((self.preset + 1) % self.presets.len())
                 }
@@ -467,6 +531,13 @@ impl App {
                 }
                 Some(PresetAction::Load) | Some(PresetAction::Browse) => self.show_browser = true,
                 None => {}
+            }
+            ui.add_space(6.0);
+            if controls::history_button(ui, false, self.history.can_undo(), "Undo (⌘Z / Ctrl+Z)").clicked() {
+                self.undo();
+            }
+            if controls::history_button(ui, true, self.history.can_redo(), "Redo (⇧⌘Z / Ctrl+Y)").clicked() {
+                self.redo();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -642,8 +713,10 @@ impl App {
         self.shared.collect_garbage();
         let sr = self.host.sample_rate();
         self.analysis.update(self.host.tap(), &self.shared, sr, dt);
+        self.shortcuts(&ctx);
         self.computer_keys(&ctx);
         self.dropped_files(&ctx);
+        self.learn_status();
         let theme = crug::theme(&ctx);
         egui::CentralPanel::default()
             .frame(
@@ -672,6 +745,8 @@ impl App {
                 }
             });
         self.windows(&ctx);
+        let (time, busy) = ctx.input(|i| (i.time, i.pointer.any_down()));
+        self.history.track(&self.params, time, busy);
         ctx.request_repaint();
     }
 }

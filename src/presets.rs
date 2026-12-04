@@ -661,3 +661,31 @@ mod tests {
         assert_eq!(capture(&p, &bank, "x").values, snap.values);
     }
 }
+
+/// A saved MIDI-learn link: controller number → parameter ID (stable across versions).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MidiMapEntry {
+    pub cc: u8,
+    pub param: String,
+    #[serde(default)]
+    pub log: bool,
+}
+
+/// The current MIDI-learn links, by parameter ID.
+pub fn export_midi_map(params: &Params, shared: &crate::dsp::shared::Shared) -> Vec<MidiMapEntry> {
+    shared
+        .cc_mappings()
+        .into_iter()
+        .filter_map(|m| params.all.get(m.param).map(|p| MidiMapEntry { cc: m.cc, param: p.info().id.to_string(), log: m.log }))
+        .collect()
+}
+
+/// Replace the MIDI-learn links with `map` (unknown parameter IDs are skipped).
+pub fn import_midi_map(params: &Params, shared: &crate::dsp::shared::Shared, map: &[MidiMapEntry]) {
+    shared.clear_all_cc();
+    for e in map {
+        if let Some(i) = params.all.iter().position(|p| p.info().id == e.param) {
+            shared.set_cc(e.cc, i, e.log);
+        }
+    }
+}
