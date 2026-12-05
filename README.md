@@ -103,7 +103,8 @@ thread's load (average and recent peak, measured each block).
 
 ## Presets
 
-Eighteen tagged factory presets ship in code (`src/presets.rs`). The preset
+Thirty-two tagged factory presets ship in code (`src/presets.rs`), including
+six drones and eight ambient pads and textures. The preset
 bar's save button writes JSON (with optional tags) to `~/.terranos/presets/`;
 those files load at start-up in both the app and the plugin. A preset stores
 only values that differ from the defaults (plus imported table and sample
