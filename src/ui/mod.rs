@@ -7,6 +7,7 @@
 mod analysis;
 mod controls;
 mod mseg_editor;
+pub mod browser;
 pub mod wt_editor;
 pub mod history;
 mod pages;
@@ -113,8 +114,12 @@ pub struct App {
     preset: usize,
     show_settings: bool,
     show_save: bool,
-    show_browser: bool,
+    browser: browser::Browser,
+    favourites: presets::Favourites,
     save_name: String,
+    save_tags: String,
+    /// Shown instead of the preset name after the dice made a new sound.
+    random_label: Option<String>,
     pub message: String,
     keys_down: [bool; KEYMAP.len()],
     octave: i32,
@@ -203,8 +208,11 @@ impl App {
             preset: index,
             show_settings: false,
             show_save: false,
-            show_browser: false,
+            browser: browser::Browser::default(),
+            favourites: presets::Favourites::load_from(&presets::Favourites::path()),
             save_name: String::new(),
+            save_tags: String::new(),
+            random_label: None,
             message: String::new(),
             keys_down: [false; KEYMAP.len()],
             octave: 4,
@@ -243,6 +251,11 @@ impl App {
             self.redo();
         } else if u {
             self.undo();
+        }
+        let find = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
+        if ctx.input_mut(|i| i.consume_shortcut(&find)) {
+            self.browser.open = true;
+            self.browser.focus = true;
         }
         if self.shared.learning().is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.shared.cancel_learn();
@@ -299,6 +312,7 @@ impl App {
             self.host.panic();
             presets::apply_with_bank(&self.params, &self.bank, p);
             self.preset = i;
+            self.random_label = None;
             self.message = format!("Loaded {}", p.name);
         }
     }
@@ -645,12 +659,11 @@ impl App {
                 self.page = page;
             }
             ui.add_space(18.0);
-            let name = self
-                .presets
-                .get(self.preset)
-                .map(|p| format!("{}   ·   {}", p.name, p.category))
-                .unwrap_or_default();
-            match PresetBar::new(&name).width(260.0).show(ui) {
+            let name = match &self.random_label {
+                Some(l) => l.clone(),
+                None => self.presets.get(self.preset).map(|p| format!("{}   ·   {}", p.name, p.category)).unwrap_or_default(),
+            };
+            match PresetBar::new(&name).width(224.0).show(ui) {
                 Some(PresetAction::Next) => {
                     self.load_preset((self.preset + 1) % self.presets.len())
                 }
@@ -658,14 +671,15 @@ impl App {
                     self.load_preset((self.preset + self.presets.len() - 1) % self.presets.len())
                 }
                 Some(PresetAction::Save) => {
-                    self.save_name = self
-                        .presets
-                        .get(self.preset)
-                        .map(|p| p.name.clone())
-                        .unwrap_or_default();
+                    let cur = self.presets.get(self.preset);
+                    self.save_name = if self.random_label.is_some() { String::new() } else { cur.map(|p| p.name.clone()).unwrap_or_default() };
+                    self.save_tags = if self.random_label.is_some() { String::new() } else { cur.map(|p| p.tags.join(", ")).unwrap_or_default() };
                     self.show_save = true;
                 }
-                Some(PresetAction::Load) | Some(PresetAction::Browse) => self.show_browser = true,
+                Some(PresetAction::Load) | Some(PresetAction::Browse) => {
+                    self.browser.open = !self.browser.open;
+                    self.browser.focus = self.browser.open;
+                }
                 None => {}
             }
             ui.add_space(6.0);
@@ -674,6 +688,28 @@ impl App {
             }
             if controls::history_button(ui, true, self.history.can_redo(), "Redo (⇧⌘Z / Ctrl+Y)").clicked() {
                 self.redo();
+            }
+            let fav = self.random_label.is_none() && self.presets.get(self.preset).is_some_and(|p| self.favourites.contains(p));
+            if self.random_label.is_none() && browser::star(ui, fav).clicked() {
+                if let Some(p) = self.presets.get(self.preset) {
+                    self.favourites.toggle(p);
+                    let _ = self.favourites.save_to(&presets::Favourites::path());
+                }
+            }
+            if browser::dice(ui).clicked() {
+                let seed = (self.started.elapsed().as_nanos() as u32) ^ (self.frame as u32).wrapping_mul(2_654_435_761);
+                if ui.input(|i| i.modifiers.shift) {
+                    presets::vary(&self.params, seed, 0.5);
+                    self.message = "Varied the sound (undo to go back)".into();
+                    if self.random_label.is_none() {
+                        self.random_label = self.presets.get(self.preset).map(|p| format!("{} (varied)", p.name));
+                    }
+                } else {
+                    self.host.panic();
+                    presets::randomise(&self.params, &self.bank, seed);
+                    self.random_label = Some(format!("Random {:04}", seed % 10_000));
+                    self.message = "New random sound: save it to keep it, or undo to go back".into();
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -763,7 +799,10 @@ impl App {
                 .collapsible(false)
                 .show(ctx, |ui| {
                     let r = ui.text_edit_singleline(&mut self.save_name);
-                    r.request_focus();
+                    if ui.memory(|m| m.focused().is_none()) {
+                        r.request_focus();
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut self.save_tags).hint_text("Tags, separated by commas: warm, pad, evolving"));
                     save = ui.button("Save").clicked()
                         || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
                     ui.label(
@@ -773,7 +812,8 @@ impl App {
                     );
                 });
             if save && !self.save_name.trim().is_empty() {
-                let p = presets::capture(&self.params, &self.bank, self.save_name.trim());
+                let mut p = presets::capture(&self.params, &self.bank, self.save_name.trim());
+                p.tags = presets::parse_tags(&self.save_tags);
                 match presets::save(&presets::user_dir(), &p) {
                     Ok(path) => {
                         self.message = format!("Saved {}", path.display());
@@ -781,6 +821,7 @@ impl App {
                             .retain(|x| !(x.category == "User" && x.name == p.name));
                         self.presets.push(p);
                         self.preset = self.presets.len() - 1;
+                        self.random_label = None;
                     }
                     Err(e) => self.message = format!("Save failed: {e}"),
                 }
@@ -788,43 +829,10 @@ impl App {
             }
             self.show_save &= open;
         }
-        if self.show_browser {
-            let mut open = true;
-            let mut load = None;
-            egui::Window::new("Presets")
-                .open(&mut open)
-                .default_width(320.0)
-                .collapsible(false)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(420.0)
-                        .show(ui, |ui| {
-                            let mut cats: Vec<&str> =
-                                self.presets.iter().map(|p| p.category.as_str()).collect();
-                            cats.sort();
-                            cats.dedup();
-                            for c in cats {
-                                ui.label(
-                                    egui::RichText::new(c.to_uppercase()).color(col::E1).small(),
-                                );
-                                for (i, p) in self
-                                    .presets
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(_, p)| p.category == c)
-                                {
-                                    if ui.selectable_label(i == self.preset, &p.name).clicked() {
-                                        load = Some(i);
-                                    }
-                                }
-                                ui.add_space(6.0);
-                            }
-                        });
-                });
-            if let Some(i) = load {
+        if self.browser.open {
+            if let browser::Pick::Load(i) = self.browser.show(ctx, &self.presets, self.preset, &mut self.favourites) {
                 self.load_preset(i);
             }
-            self.show_browser &= open;
         }
     }
 

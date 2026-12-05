@@ -811,4 +811,20 @@ mod tests {
         assert_eq!(q.arp.chord.get() as u32, 0b1000_1001);
         assert_eq!(q.arp.chord_mem.get(), 1.0);
     }
+
+    #[test]
+    fn random_sounds_are_playable() {
+        let bank = Arc::new(factory_bank().unwrap());
+        for seed in 0..16u32 {
+            let p = Arc::new(Params::new(bank.tables.len()).unwrap());
+            crate::presets::randomise(&p, &bank, seed);
+            let (out, _) = run_events(&p, &[(0, on(0, 60)), (0, on(0, 64)), (0, on(0, 67))], 96_000);
+            let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(out.iter().all(|x| x.is_finite()), "seed {seed}");
+            // loudest 50 ms (a pluck may have died away by the end)
+            let loud = out.chunks(2_400).map(rms).fold(0.0f32, f32::max);
+            assert!(loud > 0.03, "seed {seed} is too quiet: {loud}");
+            assert!(peak < 3.0, "seed {seed} peak {peak}");
+        }
+    }
 }
