@@ -103,8 +103,11 @@ thread's load (average and recent peak, measured each block).
 
 ## Presets
 
-Thirty-two tagged factory presets ship in code (`src/presets.rs`), including
-six drones and eight ambient pads and textures. The preset
+Sixty-eight tagged factory presets ship in code: the originals and the drones
+and ambient pads in `src/presets.rs`, and a 36-sound library of basses,
+leads, keys, plucks, pads, brass, strings, sequences and FX in
+`src/library.rs`, where every sound responds to velocity and the mod wheel and
+levels are matched. The preset
 bar's save button writes JSON (with optional tags) to `~/.terranos/presets/`;
 those files load at start-up in both the app and the plugin. A preset stores
 only values that differ from the defaults (plus imported table and sample
@@ -136,7 +139,8 @@ alone.
 | `src/dsp/shared.rs` | Lock-free audio ↔ UI telemetry and the wavetable-bank hand-off |
 | `src/params.rs` | Every parameter (Soniclaw `Parameter` atomics), matrix layout, tempo divisions |
 | `src/audio.rs` | Soniclaw `OutputHost`, preview-mode thread, MIDI input (desktop app) |
-| `src/presets.rs` | Factory presets, JSON save/load |
+| `src/presets.rs` | Factory presets, JSON save/load, search, favourites, randomiser |
+| `src/library.rs` | The preset library (36 sounds) |
 | `src/ui/` | crug interface: pages, parameter-bound controls, analysis, undo history (`history.rs`); `standalone.rs` and `settings.rs` are the desktop window and its saved settings |
 | `plugin/src/lib.rs` | CLAP entry, params, state, ports, processing |
 | `plugin/src/gui.rs` | CLAP gui extension and the plugin's interface host |

@@ -833,6 +833,7 @@ mod tests {
     #[test]
     fn factory_presets_play_at_sane_levels() {
         let bank = Arc::new(factory_bank().unwrap());
+        let mut bad = vec![];
         for pr in crate::presets::factory() {
             let p = Arc::new(Params::new(bank.tables.len()).unwrap());
             crate::presets::apply_with_bank(&p, &bank, &pr);
@@ -845,12 +846,19 @@ mod tests {
             if std::env::var("PRESET_LEVELS").is_ok() {
                 eprintln!("{:<18} {:<8} loudest {loud:.3}  end {end:.3}  peak {peak:.2}", pr.name, pr.category);
             }
-            assert!(out.iter().all(|x| x.is_finite()), "{}", pr.name);
-            assert!(loud > 0.03, "{} is too quiet: {loud}", pr.name);
-            assert!(peak < 2.5, "{} peaks at {peak}", pr.name);
-            if pr.tags.iter().any(|t| t == "drone" || t == "ambient") {
-                assert!(end > 0.3 * loud, "{} fades while held: {end} of {loud}", pr.name);
+            if !out.iter().all(|x| x.is_finite()) {
+                bad.push(format!("{}: not finite", pr.name));
+            }
+            if loud < 0.08 {
+                bad.push(format!("{} is too quiet: {loud:.3}", pr.name));
+            }
+            if loud > 0.5 || peak > 1.5 {
+                bad.push(format!("{} is too loud: {loud:.3}, peak {peak:.2}", pr.name));
+            }
+            if pr.tags.iter().any(|t| t == "drone" || t == "ambient") && end < 0.3 * loud {
+                bad.push(format!("{} fades while held: {end:.3} of {loud:.3}", pr.name));
             }
         }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 }
