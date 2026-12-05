@@ -64,7 +64,10 @@ impl Sample {
     #[inline]
     pub fn read_wrap(&self, pos: f64) -> f32 {
         let l = self.len as f64;
-        self.read(pos.rem_euclid(l))
+        // a tiny negative `pos` can round up to exactly `l` (the same slip
+        // Soniclaw's delay had): that point is the first sample, not silence
+        let p = pos.rem_euclid(l);
+        self.read(if p >= l { 0.0 } else { p })
     }
 
     pub fn seconds(&self) -> f32 {
@@ -217,6 +220,10 @@ mod tests {
         assert_eq!(s.read(-0.1), 0.0);
         assert!((s.read_wrap(5.0) - 0.9).abs() < 1e-6);
         assert!((s.read_wrap(-1.0) + 0.9).abs() < 1e-6);
+        // just below zero wraps to the very end, which rounds to the start
+        let big = Sample::new("b", 48_000.0, &vec![0.5; 960_000], true, Some(60.0));
+        assert_eq!((-1e-12f64).rem_euclid(big.len as f64), big.len as f64, "the case being guarded");
+        assert!(big.read_wrap(-1e-12) > 0.4, "reads the first sample, not silence");
     }
 
     #[test]
