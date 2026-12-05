@@ -827,4 +827,30 @@ mod tests {
             assert!(peak < 3.0, "seed {seed} peak {peak}");
         }
     }
+
+    /// Every factory preset makes sound at a sensible level, with nothing
+    /// broken; the drones and pads keep sounding while the key is held.
+    #[test]
+    fn factory_presets_play_at_sane_levels() {
+        let bank = Arc::new(factory_bank().unwrap());
+        for pr in crate::presets::factory() {
+            let p = Arc::new(Params::new(bank.tables.len()).unwrap());
+            crate::presets::apply_with_bank(&p, &bank, &pr);
+            // a held two-note chord for 6 s (A2 + E3)
+            let (out, _) = run_events(&p, &[(0, on(0, 45)), (0, on(0, 52))], 288_000);
+            let win: Vec<f32> = out.chunks(4_800).map(rms).collect();
+            let loud = win.iter().cloned().fold(0.0f32, f32::max);
+            let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            let end = win[win.len() - 5..].iter().sum::<f32>() / 5.0;
+            if std::env::var("PRESET_LEVELS").is_ok() {
+                eprintln!("{:<18} {:<8} loudest {loud:.3}  end {end:.3}  peak {peak:.2}", pr.name, pr.category);
+            }
+            assert!(out.iter().all(|x| x.is_finite()), "{}", pr.name);
+            assert!(loud > 0.03, "{} is too quiet: {loud}", pr.name);
+            assert!(peak < 2.5, "{} peaks at {peak}", pr.name);
+            if pr.tags.iter().any(|t| t == "drone" || t == "ambient") {
+                assert!(end > 0.3 * loud, "{} fades while held: {end} of {loud}", pr.name);
+            }
+        }
+    }
 }

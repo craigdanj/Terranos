@@ -1071,7 +1071,7 @@ LFO set to 1/4 completes one cycle per beat.
 | **Favourites only** | Shows just your starred presets |
 | **☆ next to a name** | Adds that preset to your favourites (☆ turns solid), or removes it |
 
-The count above the list ("3 of 18 presets") shows how much the filters let
+The count above the list ("3 of 32 presets") shows how much the filters let
 through. Results stay grouped by category.
 
 **Favourites** are also set with the star next to the undo/redo buttons, for
@@ -1128,6 +1128,36 @@ Either way:
 | Granular Choir | Pad | GRANULAR engine on Vox Choir, slowly scanning and scattered, over a vowel wavetable; chorus and reverb |
 | Bell Sampler | Keys | Two SAMPLER engines: the glass bell with a plucked string an octave below, velocity-sensitive |
 | Arp Sequence | Sequence | Arpeggiator in UP/DN over two octaves with rests, accents, octave and fifth steps, and a synced dotted-eighth delay |
+
+**Drones** are made to be held: press one or two keys (a root and its fifth
+or octave works well) and let the sound unfold. They fade in over a few
+seconds, sustain fully and take many seconds to die away. Tagged *drone*.
+
+| Preset | Category | Character |
+|---|---|---|
+| Deep Earth | Drone | Dark, slowly breathing sub drone: harmonic wavetable over an ANALOG sub an octave down, a resonant ladder filter drifting on a 25-second LFO, long dark reverb |
+| Tidal Drone | Drone | FM drone that swells and recedes like a tide: MSEG 2 loops a 16-second rise and fall through the FM depth, filter and a vowel layer a fifth up |
+| Monolith | Drone | Heavy, gritty drone: comb table with mirror warp swaying slowly, a fold layer an octave down, tube drive and a tempo-synced feedback delay |
+| Singing Bowls | Drone | Two GRANULAR layers frozen on the Glass Bell's ring, an octave apart and slightly detuned so they beat, in a 12-second reverb |
+| Choir of Ghosts | Drone | Frozen, scattered grains of the Vox Choir with pitch jitter, over a soft vowel pad, both drifting on slow LFOs |
+| Solar Hum | Drone | Warm ANALOG hum: seven nearly-unison voices beating slowly, a fifth above, a resonant ladder filter and a slow phaser |
+
+**Ambient pads** move slowly on their own, so long notes and chords keep
+changing. Tagged *ambient*.
+
+| Preset | Category | Character |
+|---|---|---|
+| Aurora | Pad | Bright, shimmering curtain: vowel and harmonic tables an octave apart, drifting against each other on a 12-second MSEG loop; chorus, delay and reverb |
+| Glass Cathedral | Pad | Glassy FM pad with a soft swell into the FM depth, a high harmonic layer, wide ping-pong echoes and a 13-second reverb |
+| Slow Bloom | Pad | Starts dark and blooms over about six seconds as ENV 3 opens the filter and moves the table; play softly for a gentler bloom |
+| Frozen Lake | Pad | Cold, crystalline texture: dense, scattered, jittered grains of the Glass Bell over a comb layer; long echoes |
+| Velvet Dusk | Pad | Classic warm analog strings-pad: detuned ANALOG saws, a gentle filter swell, slow vibrato and a deep chorus |
+| Night Sky | Pad | Dark and twinkling: random steps move the chaos table and filter, each note sits at a random place in the stereo field, long dark echoes |
+| Windswept | Texture | Wind and breath: granular Breath noise through a band-pass filter swept by two slow LFOs, with a soft vowel tone underneath |
+| Underwater | Texture | Murky, wobbling drift: a resonant ladder filter, slow pitch wobble, deep chorus and phaser |
+
+Search for *drone* or *ambient* in the preset browser, or click those tags,
+to see them together.
 
 ### Saving
 
