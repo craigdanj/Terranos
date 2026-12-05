@@ -18,3 +18,4 @@ pub mod render;
 #[cfg(feature = "gui")]
 pub mod ui;
 pub mod wavetables;
+pub mod wtedit;

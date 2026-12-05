@@ -478,6 +478,18 @@ pub fn import_wav(b: &mut Builder, path: &Path) -> Result<Table, String> {
     Ok(t)
 }
 
+impl Table {
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Full-band samples of frame `i` (`FRAME_LEN` long, normalised), for
+    /// editing an existing table.
+    pub fn frame_samples(&self, i: usize) -> Vec<f32> {
+        self.frames[i.min(self.frames.len() - 1)].levels[0].data.clone()
+    }
+}
+
 impl Bank {
     /// A new bank: these factory tables plus `user` tables (capped at `MAX_USER_TABLES`).
     pub fn with_user(&self, user: Vec<Arc<Table>>) -> Bank {

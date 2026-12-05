@@ -7,6 +7,7 @@
 mod analysis;
 mod controls;
 mod mseg_editor;
+pub mod wt_editor;
 pub mod history;
 mod pages;
 #[cfg(feature = "standalone")]
@@ -107,6 +108,7 @@ pub struct App {
     pub page: usize,
     pub mod_tab: usize,
     pub mseg_tab: usize,
+    pub wt_editor: Option<wt_editor::WtEditor>,
     presets: Vec<Preset>,
     preset: usize,
     show_settings: bool,
@@ -187,6 +189,7 @@ impl App {
             page,
             mod_tab: 0,
             mseg_tab: 0,
+            wt_editor: None,
             presets,
             preset: index,
             show_settings: false,
@@ -435,6 +438,45 @@ impl App {
         let bank = self.bank.with_user(user);
         self.install_bank(bank);
         self.message = format!("Removed {}", t.name);
+    }
+
+    /// Open the wavetable editor for `engine`: a new table, a copy of
+    /// `from`, or (with `audio`) straight into the audio file picker.
+    pub fn open_wt_editor(&mut self, engine: usize, from: Option<usize>, audio: bool) {
+        let draft = match from.and_then(|t| self.bank.tables.get(t)) {
+            Some(t) => crate::wtedit::Draft::from_table(t),
+            None => crate::wtedit::Draft::new("My table"),
+        };
+        let mut ed = wt_editor::WtEditor::new(engine, draft);
+        if audio {
+            if let Some(path) = rfd::FileDialog::new().add_filter("Audio (WAV)", &["wav", "WAV"]).set_title("Wavetable from audio").pick_file() {
+                ed.analyse_file(&path);
+            }
+        }
+        self.wt_editor = Some(ed);
+    }
+
+    /// Save an edited table to the user folder and select it on `engine`.
+    pub fn save_drafted_table(&mut self, draft: &crate::wtedit::Draft, engine: usize) -> Result<(), String> {
+        let name: String = draft.name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).collect::<String>().trim().to_string();
+        if name.is_empty() {
+            return Err("give the table a name".into());
+        }
+        let replaces = self.bank.user_tables().iter().any(|t| t.name.eq_ignore_ascii_case(&name));
+        if !replaces && self.bank.user_tables().len() >= crate::params::MAX_USER_TABLES {
+            return Err(format!("only {} of your own tables fit; remove one first", crate::params::MAX_USER_TABLES));
+        }
+        if self.bank.tables[..self.bank.factory_count()].iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
+            return Err(format!("\"{name}\" is a factory table name; pick another"));
+        }
+        let dir = wavetables::user_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("{name}.wav"));
+        let mut d = draft.clone();
+        d.name = name;
+        d.save_wav(&path).map_err(|e| e.to_string())?;
+        self.import_wavetables(&[path], engine);
+        Ok(())
     }
 
     /// Open a file dialog and import into `engine`.
@@ -748,6 +790,19 @@ impl App {
                 }
             });
         self.windows(&ctx);
+        if let Some(mut ed) = self.wt_editor.take() {
+            match ed.show(&ctx) {
+                wt_editor::Action::None => self.wt_editor = Some(ed),
+                wt_editor::Action::Close => {}
+                wt_editor::Action::Save => match self.save_drafted_table(&ed.draft, ed.engine) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        ed.status = format!("Not saved: {e}");
+                        self.wt_editor = Some(ed);
+                    }
+                },
+            }
+        }
         let (time, busy) = ctx.input(|i| (i.time, i.pointer.any_down()));
         self.history.track(&self.params, time, busy);
         ctx.request_repaint();

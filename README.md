@@ -44,6 +44,7 @@ output, MIDI input, last preset, window size and MIDI-learn links in
 | Section | What it does |
 |---|---|
 | **2 engines** | Each **WAVE**, **ANALOG** or **FM**. WAVE: 12 factory tables × 32 frames plus up to 16 imported, smooth position morphing, warp modes Bend, Sync and Mirror. ANALOG: PolyBLEP triangle → saw → pulse morph with PWM. FM: wavetable carrier phase-modulated by a sine at 16 ratios. All: coarse/fine tune, level, pan, **unison** up to 7 voices with detune and stereo spread |
+| **Wavetable editor** | Draw frames, edit the first 32 harmonics, morph key frames into a smooth table, or turn a recording into a table by spectral analysis (YIN pitch tracking, per-harmonic amplitude and phase over a 4-cycle Hann window, phases aligned to the fundamental, resynthesised by inverse FFT); saved as wavetable `.wav`s and band-limited like the factory tables |
 | **Wavetable import** | `.wav` files (frame size from a `clm` chunk, 2048-sample frames, or single cycles), drag-and-drop or file dialog; kept in `~/.terranos/wavetables`; swapped into the running engine without locks |
 | **Anti-aliasing** | Every frame is stored as per-octave band-limited mip levels built with Soniclaw's FFT; the oscillator picks the level whose top harmonic stays below 0.45 × sample rate (FM widens the choice to cover its sidebands). Warp modes and FM run **2× or 4× oversampled** (half-band FIR decimators, flat to 19 kHz, > 74 dB rejection), cutting their aliasing by 12–45 dB |
 | **Smoothness** | Knob values glide (8 ms); every control value is ramped per sample between 32-frame modulation updates; stolen voices fade out over 4 ms; a 5 Hz DC blocker per voice |
@@ -100,6 +101,7 @@ are added.
 |---|---|
 | `src/lib.rs` | The library shared by the app and the plugin |
 | `src/main.rs` | Desktop app entry point and command line |
+| `src/wtedit.rs` | Wavetable drafts: drawing, harmonics, morphing, audio analysis, `.wav` writing (the window is `src/ui/wt_editor.rs`) |
 | `src/wavetables.rs` | Factory table generators, FFT band-limiting, table reads, WAV import |
 | `src/dsp/synth.rs` | Voices, oscillator types, unison, warp, FM, filters, mod matrix, voice allocation, clock |
 | `src/dsp/arp.rs` | Arpeggiator and step pattern |
