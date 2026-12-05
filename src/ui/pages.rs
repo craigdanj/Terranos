@@ -138,7 +138,9 @@ fn engine_module(app: &mut App, ui: &mut Ui, e: usize) {
     let accent = if e == 0 { col::E1 } else { col::E2 };
     let (params, shared, bank) = (app.params.clone(), app.shared.clone(), app.bank.clone());
     let ep = &params.eng[e];
-    let kind = idx(&ep.kind).min(2);
+    let kind = idx(&ep.kind).min(3);
+    let pick_sample = std::cell::Cell::new(false);
+    let remove_sample: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
     let import = std::cell::Cell::new(false);
     let edit: std::cell::Cell<Option<(Option<usize>, bool)>> = std::cell::Cell::new(None);
     let mut remove = None;
@@ -146,16 +148,23 @@ fn engine_module(app: &mut App, ui: &mut Ui, e: usize) {
         .id_salt(("engine", e))
         .header(|ui| {
             power(ui, &ep.on, accent);
-            segmented(ui, &ep.kind, &ENGINE_TYPES, accent, 58.0).on_hover_text("WAVE: wavetable · ANALOG: virtual-analog shapes · FM: wavetable carrier, sine modulator");
-            if kind != ENG_ANALOG && ui.add(IconButton::new(Icon::Download).ghost().diameter(26.0).tooltip("Import wavetable (.wav)… — or drop a file on this engine")).clicked() {
+            segmented(ui, &ep.kind, &ENGINE_TYPES, accent, 50.0).on_hover_text("WAVE: wavetable · ANALOG: virtual-analog shapes · FM: wavetable carrier, sine modulator · SAMPLE: sampler and granular");
+            if kind == ENG_SAMPLE && ui.add(IconButton::new(Icon::Download).ghost().diameter(26.0).tooltip("Load a sample (.wav)… — or drop a file on this engine")).clicked() {
+                pick_sample.set(true);
+            }
+            if matches!(kind, ENG_WAVE | ENG_FM) && ui.add(IconButton::new(Icon::Download).ghost().diameter(26.0).tooltip("Import wavetable (.wav)… — or drop a file on this engine")).clicked() {
                 import.set(true);
             }
-            if kind != ENG_ANALOG && ui.add(PillButton::new("EDIT").accent(accent)).on_hover_text("Open the wavetable editor with this table (right-click the table name for more)").clicked() {
+            if matches!(kind, ENG_WAVE | ENG_FM) && ui.add(PillButton::new("EDIT").accent(accent)).on_hover_text("Open the wavetable editor with this table (right-click the table name for more)").clicked() {
                 edit.set(Some((Some(idx(&ep.table)), false)));
             }
         })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(10.0, 8.0);
+            if kind == ENG_SAMPLE {
+                sample_body(ui, e, accent, &params, &shared, &bank, &pick_sample, &remove_sample);
+                return;
+            }
             let on = ep.on.get() > 0.5;
             let live = shared.is_live() && on;
             ui.horizontal_top(|ui| {
@@ -246,12 +255,147 @@ fn engine_module(app: &mut App, ui: &mut Ui, e: usize) {
     if import.get() {
         app.pick_wavetables(e);
     }
+    if pick_sample.get() {
+        app.pick_samples(e);
+    }
+    if let Some(i) = remove_sample.get() {
+        app.remove_sample(i);
+    }
     if let Some((from, audio)) = edit.get() {
         app.open_wt_editor(e, from, audio);
     }
     if let Some(t) = remove {
         app.remove_wavetable(t);
     }
+}
+
+/// Waveform overview of a sample with the play position (and, for
+/// granular, the spray range and grain size) marked.
+fn sample_view(ui: &mut Ui, smp: &crate::samples::Sample, pos: &mut f32, live: Option<f32>, granular: Option<(f32, f32)>, accent: Color32) -> egui::Response {
+    let theme = crug::theme(ui.ctx());
+    let pal = &theme.palette;
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(246.0, 152.0), egui::Sense::click_and_drag());
+    let inner = rect.shrink2(Vec2::new(10.0, 22.0));
+    let mut r = r;
+    if r.dragged() || r.clicked() {
+        if let Some(p) = r.interact_pointer_pos() {
+            *pos = ((p.x - inner.left()) / inner.width()).clamp(0.0, 1.0);
+            r.mark_changed();
+        }
+    }
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 10.0, pal.screen);
+    crug::paint::inner_shadow(&p, rect, 10.0, 0.6);
+    let x_of = |t: f32| inner.left() + t * inner.width();
+    if let Some((spray, size_frac)) = granular {
+        // where grains can start: position ± spray/2 (wrapping)
+        let a = *pos - spray * 0.5;
+        let b = *pos + spray * 0.5 + size_frac;
+        for (lo, hi) in [(a, b), (a + 1.0, b + 1.0), (a - 1.0, b - 1.0)] {
+            let (lo, hi) = (lo.max(0.0), hi.min(1.0));
+            if hi > lo {
+                p.rect_filled(egui::Rect::from_x_y_ranges(x_of(lo)..=x_of(hi), inner.y_range()), 2.0, crug::paint::alpha(accent, 0.14));
+            }
+        }
+    }
+    let n = smp.display.len().max(1);
+    let bw = inner.width() / n as f32;
+    for (i, v) in smp.display.iter().enumerate() {
+        let x = inner.left() + (i as f32 + 0.5) * bw;
+        let h = v.min(1.0) * inner.height() * 0.42;
+        let c = if (i as f32 / n as f32) >= *pos || granular.is_some() { crug::paint::alpha(accent, 0.7) } else { crug::paint::alpha(accent, 0.3) };
+        p.line_segment([egui::pos2(x, inner.center().y - h), egui::pos2(x, inner.center().y + h)], egui::Stroke::new((bw - 0.6).max(0.6), c));
+    }
+    p.line_segment([egui::pos2(x_of(*pos), inner.top() - 4.0), egui::pos2(x_of(*pos), inner.bottom() + 4.0)], egui::Stroke::new(2.0, Color32::WHITE));
+    if let Some(l) = live {
+        p.line_segment([egui::pos2(x_of(l), inner.top()), egui::pos2(x_of(l), inner.bottom())], egui::Stroke::new(1.0, crug::paint::alpha(Color32::WHITE, 0.5)));
+    }
+    p.text(rect.left_top() + Vec2::new(10.0, 8.0), egui::Align2::LEFT_TOP, &smp.name, egui::FontId::proportional(11.0), pal.text);
+    p.text(rect.right_bottom() - Vec2::new(10.0, 6.0), egui::Align2::RIGHT_BOTTOM, format!("{:.2} s · POS {:.0}%", smp.seconds(), *pos * 100.0), egui::FontId::proportional(10.0), pal.text_dim);
+    r
+}
+
+/// Body of an engine in SAMPLE mode.
+#[allow(clippy::too_many_arguments)]
+fn sample_body(ui: &mut Ui, e: usize, accent: Color32, params: &Params, shared: &crate::dsp::shared::Shared, bank: &crate::wavetables::Bank, pick: &std::cell::Cell<bool>, remove: &std::cell::Cell<Option<usize>>) {
+    let ep = &params.eng[e];
+    let on = ep.on.get() > 0.5;
+    let granular = idx(&ep.smp_mode) == 1;
+    let tint = if on { accent } else { Color32::from_gray(110) };
+    if bank.samples.is_empty() {
+        ui.label("No samples");
+        return;
+    }
+    let si = idx(&ep.sample).min(bank.samples.len() - 1);
+    let smp = &bank.samples[si];
+    ui.horizontal_top(|ui| {
+        let mut pos = ep.pos.get();
+        let live = (shared.is_live() && on).then(|| shared.live_pos(e));
+        let size = 0.01 * 50f32.powf(ep.warp.get());
+        let g = granular.then(|| (ep.spray.get(), size / smp.seconds().max(0.01)));
+        let r = sample_view(ui, smp, &mut pos, live, g, tint);
+        if r.changed() {
+            let _ = ep.pos.set(pos);
+        }
+        super::controls::mod_menu(&r, params, D_POS[e], "Position");
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let names = bank.sample_names();
+            let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+            let mut i = si;
+            let sel = ui.add(Selector::new(&mut i, &names).caption(if smp.user { "SAMPLE · YOURS" } else { "SAMPLE" }).tint(accent).size(Vec2::new(172.0, 74.0)));
+            if sel.changed() {
+                let _ = ep.sample.set(i as f32);
+                let _ = ep.root.set(bank.samples[i].root);
+            }
+            sel.context_menu(|ui| {
+                if ui.button("Load sample…").clicked() {
+                    pick.set(true);
+                    ui.close();
+                }
+                if smp.user && ui.button(format!("Remove \"{}\"", smp.name)).clicked() {
+                    remove.set(Some(si));
+                    ui.close();
+                }
+            });
+            crug::caption(ui, "MODE");
+            segmented(ui, &ep.smp_mode, &SAMPLE_MODES, accent, 84.0).on_hover_text("SAMPLER: plays the recording from POSITION · GRANULAR: a cloud of short grains you can freeze, stretch and scatter");
+        });
+    });
+    let shared_ref = shared;
+    knob_row(ui, 100.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        knob(&ep.pos, if granular { "POSITION" } else { "START" }, 58.0, accent).dest(D_POS[e]).show(ui, params, shared_ref);
+        if granular {
+            knob(&ep.warp, "SIZE", 44.0, accent).dest(D_WARP[e]).fmt(|v| format!("{:.0} ms", 10.0 * 50f32.powf(v))).show(ui, params, shared_ref);
+        }
+        knob(&ep.coarse, "COARSE", 44.0, accent).bipolar().step(1.0).dest(D_PITCH[e]).show(ui, params, shared_ref);
+        knob(&ep.fine, "FINE", 44.0, accent).bipolar().show(ui, params, shared_ref);
+        knob(&ep.level, "LEVEL", 44.0, accent).dest(D_LEVEL[e]).show(ui, params, shared_ref);
+        knob(&ep.pan, "PAN", 44.0, accent).bipolar().show(ui, params, shared_ref);
+    });
+    knob_row(ui, 74.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if granular {
+            knob(&ep.density, "DENSITY", 36.0, accent).log().fmt(|v| format!("{v:.0} /s")).show(ui, params, shared_ref);
+            knob(&ep.spray, "SPRAY", 36.0, accent).show(ui, params, shared_ref);
+            knob(&ep.scan, "SCAN", 36.0, accent).fmt(|v| format!("{v:+.2}×")).show(ui, params, shared_ref);
+            knob(&ep.jitter, "JITTER", 36.0, accent).show(ui, params, shared_ref);
+            knob(&ep.spread, "WIDTH", 36.0, accent).show(ui, params, shared_ref);
+        } else {
+            ui.vertical(|ui| {
+                ui.add_space(8.0);
+                switch(ui, &ep.smp_loop, accent).on_hover_text("Repeat from START to the end while the key is held");
+                crug::caption(ui, "LOOP");
+            });
+            ui.add_space(6.0);
+        }
+        knob(&ep.root, "ROOT", 36.0, accent).step(1.0).fmt(super::note_name).show(ui, params, shared_ref).on_hover_text("The note at which the sample plays at its own speed (detected when you load it)");
+        if e == 1 {
+            ui.add_space(8.0);
+            knob(&params.noise, "NOISE", 36.0, Color32::from_gray(200)).show(ui, params, shared_ref);
+        }
+    });
 }
 
 fn filter_module(app: &mut App, ui: &mut Ui) {

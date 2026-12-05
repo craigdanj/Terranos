@@ -66,10 +66,12 @@ pub const LFO_SHAPES: [&str; 6] = ["SIN", "TRI", "SAW", "RMP", "SQR", "S&H"];
 pub const VOICE_MODES: [&str; 3] = ["POLY", "MONO", "LEGATO"];
 
 /// Oscillator engine types.
-pub const ENGINE_TYPES: [&str; 3] = ["WAVE", "ANALOG", "FM"];
+pub const ENGINE_TYPES: [&str; 4] = ["WAVE", "ANALOG", "FM", "SAMPLE"];
 pub const ENG_WAVE: usize = 0;
 pub const ENG_ANALOG: usize = 1;
 pub const ENG_FM: usize = 2;
+pub const ENG_SAMPLE: usize = 3;
+pub const SAMPLE_MODES: [&str; 2] = ["SAMPLER", "GRANULAR"];
 /// FM modulator : carrier frequency ratios.
 pub const FM_RATIOS: [f32; 16] = [
     0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 11.0, 13.0,
@@ -166,6 +168,17 @@ pub struct EngineParams {
     pub kind: P,
     /// FM ratio index into `FM_RATIOS`.
     pub ratio: P,
+    /// SAMPLE engine: which sample, SAMPLER / GRANULAR, loop, root note.
+    pub sample: P,
+    pub smp_mode: P,
+    pub smp_loop: P,
+    pub root: P,
+    /// Granular: grains per second, position randomness, scan speed
+    /// (× real time), per-grain pitch randomness.
+    pub density: P,
+    pub spray: P,
+    pub scan: P,
+    pub jitter: P,
 }
 
 pub struct FilterParams {
@@ -296,8 +309,16 @@ impl Params {
                     spread: p(a, &k("spread"), "Spread", 0.0, 1.0, 0.6, "")?,
                     warp_mode: p(a, &k("warp_mode"), "Warp mode", 0.0, 3.0, 0.0, "")?,
                     warp: p(a, &k("warp"), "Warp", 0.0, 1.0, 0.0, "")?,
-                    kind: p(a, &k("type"), "Engine type", 0.0, 2.0, 0.0, "")?,
+                    kind: p(a, &k("type"), "Engine type", 0.0, 3.0, 0.0, "")?,
                     ratio: p(a, &k("fm_ratio"), "FM ratio", 0.0, 15.0, 2.0, "")?,
+                    sample: p(a, &k("sample"), "Sample", 0.0, (crate::samples::FACTORY_SAMPLES.len() + crate::samples::MAX_USER_SAMPLES - 1) as f32, 0.0, "")?,
+                    smp_mode: p(a, &k("smp_mode"), "Sample mode", 0.0, 1.0, 1.0, "")?,
+                    smp_loop: p(a, &k("smp_loop"), "Sample loop", 0.0, 1.0, 0.0, "")?,
+                    root: p(a, &k("root"), "Root note", 0.0, 127.0, 48.0, "")?,
+                    density: p(a, &k("density"), "Grain density", 2.0, 200.0, 30.0, "/s")?,
+                    spray: p(a, &k("spray"), "Grain spray", 0.0, 1.0, 0.1, "")?,
+                    scan: p(a, &k("scan"), "Scan speed", -2.0, 2.0, 0.25, "×")?,
+                    jitter: p(a, &k("jitter"), "Grain pitch jitter", 0.0, 1.0, 0.0, "")?,
                 })
             };
         let eng = [engine(a, 0, 0.0, 1.0)?, engine(a, 1, 1.0, 0.0)?];

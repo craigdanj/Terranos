@@ -646,4 +646,44 @@ mod tests {
         assert!((held[10] - 0.55).abs() < 0.06, "ramp {}", held[10]);
         assert!((held[150] - 1.0).abs() < 1e-6, "holds at the end");
     }
+
+    fn rms(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
+    }
+
+    #[test]
+    fn sampler_plays_at_pitch_and_stops_or_loops() {
+        // Plucked String is an A2 (MIDI 45); play A3: an octave up
+        let base = [("eng1.type", 3.0), ("eng1.smp_mode", 0.0), ("eng1.sample", 2.0), ("eng1.root", 45.0), ("f1.cutoff", 20_000.0), ("amp.r", 0.01)];
+        let out = render_note(&base, 57, 40, |_, _| {});
+        let hz = crate::wtedit::detect_pitch(&out[2_000..], 48_000.0).unwrap();
+        assert!((hz / 220.0 - 1.0).abs() < 0.01, "{hz}");
+        // Glass Bell (2.5 s) an octave up lasts 1.25 s; then silence unless looped
+        let bell = [("eng1.type", 3.0), ("eng1.smp_mode", 0.0), ("eng1.sample", 1.0), ("eng1.root", 60.0), ("f1.cutoff", 20_000.0), ("fx.delay.on", 0.0), ("fx.reverb.on", 0.0)];
+        let once = render_note(&bell, 72, 300, |_, _| {});
+        assert!(rms(&once[24_000..48_000]) > 1e-3);
+        assert!(rms(&once[66_000..72_000]) < 1e-6, "stopped at the end: {}", rms(&once[66_000..72_000]));
+        let mut looped = bell.to_vec();
+        looped.push(("eng1.smp_loop", 1.0));
+        let lp = render_note(&looped, 72, 300, |_, _| {});
+        assert!(rms(&lp[66_000..72_000]) > 1e-4, "loops");
+    }
+
+    #[test]
+    fn granular_keeps_pitch_and_level_while_stretching() {
+        // Vox Choir is a C3 (48); play C4; scan at quarter speed = 4× stretch
+        let set = [("eng1.type", 3.0), ("eng1.smp_mode", 1.0), ("eng1.sample", 0.0), ("eng1.root", 48.0), ("eng1.pos", 0.2), ("eng1.warp", 0.5), ("eng1.spray", 0.05), ("f1.cutoff", 20_000.0)];
+        let out = render_note(&set, 60, 300, |_, _| {});
+        let hz = crate::wtedit::detect_pitch(&out[9_600..], 48_000.0).unwrap();
+        assert!((hz / 261.63 - 1.0).abs() < 0.02, "{hz}");
+        let levels: Vec<f32> = out[9_600..].chunks(2_400).map(rms).collect();
+        let (lo, hi) = levels.iter().fold((f32::MAX, 0.0f32), |(a, b), x| (a.min(*x), b.max(*x)));
+        assert!(lo > 0.01 && hi / lo < 4.0, "steady: {lo} {hi}");
+        assert!(out.iter().all(|x| x.is_finite() && x.abs() < 4.0));
+        // frozen (scan 0, no spray) and dense: still clean
+        let mut frozen = set.to_vec();
+        frozen.extend([("eng1.scan", 0.0), ("eng1.spray", 0.0), ("eng1.density", 200.0), ("eng1.warp", 1.0), ("eng1.jitter", 1.0)]);
+        let f = render_note(&frozen, 60, 100, |_, _| {});
+        assert!(f.iter().all(|x| x.is_finite() && x.abs() < 4.0) && rms(&f[9_600..]) > 0.01);
+    }
 }

@@ -540,6 +540,63 @@ pub fn factory() -> Vec<Preset> {
                 kv("fx.reverb.mix", 0.2),
             ],
         ),
+        make(
+            "Granular Choir",
+            "Pad",
+            vec![
+                kv("eng1.type", ENG_SAMPLE as f32),
+                kv("eng1.sample", 0.0),
+                kv("eng1.smp_mode", 1.0),
+                kv("eng1.root", 48.0),
+                kv("eng1.pos", 0.25),
+                kv("eng1.warp", 0.62),
+                kv("eng1.density", 40.0),
+                kv("eng1.spray", 0.15),
+                kv("eng1.scan", 0.15),
+                kv("eng1.jitter", 0.15),
+                kv("eng1.spread", 0.8),
+                kv("eng2.on", 1.0),
+                kv("eng2.table", t::VOWELS),
+                kv("eng2.level", 0.25),
+                kv("eng2.unison", 3.0),
+                kv("amp.a", 0.6),
+                kv("amp.s", 1.0),
+                kv("amp.r", 1.6),
+                kv("f1.cutoff", 5200.0),
+                kv("f1.res", 0.15),
+                kv("lfo1.rate", 0.15),
+                route(SRC_LFO1, D_POS[0], 0.2),
+                route(SRC_MSEG + 1, D_CUT[0], 0.15),
+                kv("mseg2.time", 6.0),
+                kv("fx.chorus.on", 1.0),
+                kv("fx.reverb.mix", 0.4),
+            ],
+        ),
+        make(
+            "Bell Sampler",
+            "Keys",
+            vec![
+                kv("eng1.type", ENG_SAMPLE as f32),
+                kv("eng1.sample", 1.0),
+                kv("eng1.smp_mode", 0.0),
+                kv("eng1.root", 60.0),
+                kv("eng2.on", 1.0),
+                kv("eng2.type", ENG_SAMPLE as f32),
+                kv("eng2.sample", 2.0),
+                kv("eng2.smp_mode", 0.0),
+                kv("eng2.root", 45.0),
+                kv("eng2.coarse", -12.0),
+                kv("eng2.level", 0.45),
+                kv("amp.a", 0.001),
+                kv("amp.d", 2.5),
+                kv("amp.s", 0.0),
+                kv("amp.r", 0.6),
+                kv("amp.velocity", 0.7),
+                kv("f1.cutoff", 9000.0),
+                kv("f1.key", 0.5),
+                kv("fx.reverb.mix", 0.3),
+            ],
+        ),
     ]
 }
 
@@ -562,6 +619,10 @@ pub fn apply_with_bank(params: &Params, bank: &Bank, preset: &Preset) {
             let i = bank.find(name).unwrap_or(0);
             let _ = params.eng[e].table.set(i as f32);
         }
+        if let Some(name) = preset.tables.get(&format!("eng{}.sample", e + 1)) {
+            let i = bank.find_sample(name).unwrap_or(0);
+            let _ = params.eng[e].sample.set(i as f32);
+        }
     }
 }
 
@@ -577,6 +638,11 @@ pub fn capture(params: &Params, bank: &Bank, name: &str) -> Preset {
         if let Some(t) = bank.tables.get(idx(&params.eng[e].table)) {
             if t.user {
                 tables.insert(format!("eng{}", e + 1), t.name.clone());
+            }
+        }
+        if let Some(smp) = bank.samples.get(idx(&params.eng[e].sample)) {
+            if smp.user {
+                tables.insert(format!("eng{}.sample", e + 1), smp.name.clone());
             }
         }
     }
