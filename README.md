@@ -43,7 +43,7 @@ output, MIDI input, last preset, window size and MIDI-learn links in
 
 | Section | What it does |
 |---|---|
-| **2 engines** | Each **WAVE**, **ANALOG** or **FM**. WAVE: 12 factory tables × 32 frames plus up to 16 imported, smooth position morphing, warp modes Bend, Sync and Mirror. ANALOG: PolyBLEP triangle → saw → pulse morph with PWM. FM: wavetable carrier phase-modulated by a sine at 16 ratios. All: coarse/fine tune, level, pan, **unison** up to 7 voices with detune and stereo spread |
+| **2 engines** | Each **WAVE**, **ANALOG**, **FM** or **SAMPLE**. WAVE: 12 factory tables × 32 frames plus up to 16 imported, smooth position morphing, warp modes Bend, Sync and Mirror. ANALOG: PolyBLEP triangle → saw → pulse morph with PWM. FM: wavetable carrier phase-modulated by a sine at 16 ratios. SAMPLE: a sampler (start, loop, root note) or a granular player (grain size, density, spray, scan/time-stretch, pitch jitter, stereo width; up to 24 Hann-windowed grains per voice) over 4 built-in recordings or your own `.wav`s in `~/.terranos/samples`. All: coarse/fine tune, level, pan, **unison** up to 7 voices with detune and stereo spread |
 | **Wavetable editor** | Draw frames, edit the first 32 harmonics, morph key frames into a smooth table, or turn a recording into a table by spectral analysis (YIN pitch tracking, per-harmonic amplitude and phase over a 4-cycle Hann window, phases aligned to the fundamental, resynthesised by inverse FFT); saved as wavetable `.wav`s and band-limited like the factory tables |
 | **Wavetable import** | `.wav` files (frame size from a `clm` chunk, 2048-sample frames, or single cycles), drag-and-drop or file dialog; kept in `~/.terranos/wavetables`; swapped into the running engine without locks |
 | **Anti-aliasing** | Every frame is stored as per-octave band-limited mip levels built with Soniclaw's FFT; the oscillator picks the level whose top harmonic stays below 0.45 × sample rate (FM widens the choice to cover its sidebands). Warp modes and FM run **2× or 4× oversampled** (half-band FIR decimators, flat to 19 kHz, > 74 dB rejection), cutting their aliasing by 12–45 dB |
@@ -68,7 +68,7 @@ output, MIDI input, last preset, window size and MIDI-learn links in
 
 `plugin/` wraps the same engine and interface as a CLAP instrument:
 
-* all 473 parameters automatable, with stable IDs and readable names
+* all 489 parameters automatable, with stable IDs and readable names
   (*Engine 1 Position*, *Mod LFO 1 > F1 CUT*, *Arp Step 3 Velocity*);
 * the full sound saved with the host project (preset JSON);
 * host tempo and song position drive synced LFOs, the delay and the arp;
@@ -101,6 +101,7 @@ are added.
 |---|---|
 | `src/lib.rs` | The library shared by the app and the plugin |
 | `src/main.rs` | Desktop app entry point and command line |
+| `src/samples.rs` | SAMPLE-engine recordings: built-in generators, loading, root-note detection |
 | `src/wtedit.rs` | Wavetable drafts: drawing, harmonics, morphing, audio analysis, `.wav` writing (the window is `src/ui/wt_editor.rs`) |
 | `src/wavetables.rs` | Factory table generators, FFT band-limiting, table reads, WAV import |
 | `src/dsp/synth.rs` | Voices, oscillator types, unison, warp, FM, filters, mod matrix, voice allocation, clock |

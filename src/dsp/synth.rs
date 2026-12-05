@@ -44,6 +44,7 @@ struct Cfg {
     warp: [f32; 2],
     kind: [usize; 2],
     ratio: [f32; 2],
+    smp: [SmpCfg; 2],
     noise: f32,
     f_kind: [usize; 2],
     f_cut: [f32; 2],
@@ -69,6 +70,111 @@ struct Cfg {
     arp: ArpCfg,
     /// Oversampling choice: 0 = off, 1 = 2×, 2 = 4×.
     quality: usize,
+}
+
+/// SAMPLE engine settings.
+#[derive(Clone, Copy, Default)]
+struct SmpCfg {
+    index: usize,
+    granular: bool,
+    looped: bool,
+    root_hz: f32,
+    density: f32,
+    spray: f32,
+    scan: f32,
+    jitter: f32,
+}
+
+const MAX_GRAINS: usize = 24;
+
+#[derive(Clone, Copy, Default)]
+struct Grain {
+    /// Read position and step in source samples.
+    pos: f64,
+    step: f64,
+    /// Age and length in (oversampled) output steps.
+    age: f32,
+    len: f32,
+    gl: f32,
+    gr: f32,
+}
+
+/// Per-voice playback state of a SAMPLE engine.
+#[derive(Clone, Copy)]
+struct SmpVoice {
+    /// Sampler playhead (source samples); negative = not started.
+    play: f64,
+    loop_start: f64,
+    grains: [Grain; MAX_GRAINS],
+    /// Steps until the next grain.
+    until: f32,
+    /// Granular scan offset, 0..1 of the sample.
+    scan: f64,
+}
+
+impl Default for SmpVoice {
+    fn default() -> Self {
+        SmpVoice { play: -1.0, loop_start: 0.0, grains: [Grain::default(); MAX_GRAINS], until: 0.0, scan: 0.0 }
+    }
+}
+
+impl SmpVoice {
+    /// One output step. `ratio`: source samples per step at the played pitch;
+    /// `pos` 0..1, `size` (WARP knob) 0..1, `rate`: output steps per second.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn tick(&mut self, smp: &crate::samples::Sample, c: &SmpCfg, ratio: f64, pos: f32, size: f32, width: f32, rate: f32, rng: &mut Rng) -> (f32, f32) {
+        let len = smp.len as f64;
+        if !c.granular {
+            if self.play < 0.0 {
+                self.play = pos as f64 * len;
+                self.loop_start = self.play.min(len - 1.0);
+            }
+            let x = smp.read(self.play);
+            self.play += ratio;
+            if self.play >= len && c.looped {
+                let span = (len - self.loop_start).max(1.0);
+                self.play = self.loop_start + (self.play - len) % span;
+            }
+            return (x, x);
+        }
+        // spawn
+        self.until -= 1.0;
+        if self.until <= 0.0 {
+            self.until += rate / c.density.max(0.1);
+            let secs = 0.01 * 50f32.powf(size); // 10 ms – 500 ms
+            if let Some(g) = self.grains.iter_mut().find(|g| g.age >= g.len) {
+                let spray = rng.next_f32() * 0.5 * c.spray; // ±spray/2
+                let at = (pos as f64 + self.scan + spray as f64).rem_euclid(1.0) * len;
+                let detune = (rng.next_f32() * c.jitter / 12.0).exp2(); // ±1 semitone at full jitter
+                let step = ratio * detune as f64;
+                let glen = secs * rate;
+                // centre the grain on its position
+                let half = step * glen as f64 * 0.5;
+                let p = (rng.next_f32() * width).clamp(-1.0, 1.0);
+                let a = (p + 1.0) * std::f32::consts::FRAC_PI_4;
+                // overlapping grains add up: keep the level steady
+                let overlap = (c.density * secs).max(1.0);
+                let gain = std::f32::consts::SQRT_2 / overlap.sqrt();
+                *g = Grain { pos: at - half, step, age: 0.0, len: glen.max(2.0), gl: a.cos() * gain, gr: a.sin() * gain };
+            }
+        }
+        // scan: SCAN = 1 moves through the sample at its own speed
+        self.scan = (self.scan + c.scan as f64 / (rate as f64 * smp.seconds() as f64)).rem_euclid(1.0);
+        let (mut l, mut r) = (0.0, 0.0);
+        for g in self.grains.iter_mut() {
+            if g.age >= g.len {
+                continue;
+            }
+            let w = 0.5 - 0.5 * (std::f32::consts::TAU * g.age / g.len).cos();
+            let x = smp.read_wrap(g.pos) * w;
+            l += x * g.gl;
+            r += x * g.gr;
+            g.pos += g.step;
+            g.age += 1.0;
+        }
+        (l, r)
+    }
 }
 
 /// Knob values that glide instead of jumping (cutoff in octaves).
@@ -214,6 +320,7 @@ struct Voice {
     lfo_phase: [f32; 2],
     lfo_held: [f32; 2],
     mseg_phase: [f32; 2],
+    smp: [SmpVoice; 2],
     random: f32,
     phases: [[f32; UNISON]; 2],
     /// FM modulator phases.
@@ -254,6 +361,7 @@ impl Default for Voice {
             lfo_phase: [0.0; 2],
             lfo_held: [0.0; 2],
             mseg_phase: [0.0; 2],
+            smp: [SmpVoice::default(); 2],
             random: 0.0,
             phases: [[0.0; UNISON]; 2],
             mphases: [[0.0; UNISON]; 2],
@@ -367,7 +475,25 @@ impl TerranosSynth {
             c.spread[e] = ep.spread.get();
             c.warp_mode[e] = idx(&ep.warp_mode).min(3);
             c.warp[e] = ep.warp.get();
-            c.kind[e] = idx(&ep.kind).min(2);
+            c.kind[e] = idx(&ep.kind).min(3);
+            if c.kind[e] == ENG_SAMPLE {
+                // one player per voice; SPREAD widens the grains instead
+                c.unison[e] = 1;
+                let nsm = self.bank.samples.len();
+                c.smp[e] = SmpCfg {
+                    index: idx(&ep.sample).min(nsm.saturating_sub(1)),
+                    granular: idx(&ep.smp_mode) == 1,
+                    looped: ep.smp_loop.get() > 0.5,
+                    root_hz: 440.0 * ((ep.root.get().round() - 69.0) / 12.0).exp2(),
+                    density: ep.density.get(),
+                    spray: ep.spray.get(),
+                    scan: ep.scan.get(),
+                    jitter: ep.jitter.get(),
+                };
+                if nsm == 0 {
+                    c.eng_on[e] = false;
+                }
+            }
             c.ratio[e] = FM_RATIOS[idx(&ep.ratio).min(FM_RATIOS.len() - 1)];
             let fp = &p.filt[e];
             c.f_kind[e] = idx(&fp.kind).min(LADDER);
@@ -461,6 +587,7 @@ impl TerranosSynth {
             for i in 0..2 {
                 voice.lfo_phase[i] = if retrig[i] { 0.0 } else { free[i] };
                 voice.mseg_phase[i] = 0.0;
+                voice.smp[i] = SmpVoice::default();
             }
             if !was_active {
                 // spread unison start phases so stacks don't start in a phase-locked spike
@@ -842,6 +969,15 @@ impl TerranosSynth {
                         let pos = k.pos[e];
                         let kind = c.kind[e];
                         let sync = 1.0 + w * 7.0;
+                        if kind == ENG_SAMPLE {
+                            let smp = &bank.samples[c.smp[e].index];
+                            // inc is cycles per step at the played pitch
+                            let ratio = k.inc[e][0] as f64 * smp.sr as f64 / c.smp[e].root_hz as f64;
+                            let (a, b) = v.smp[e].tick(smp, &c.smp[e], ratio, pos, w, c.spread[e], sr * os as f32, &mut v.rng);
+                            l += a * k.gl[e][0];
+                            r += b * k.gr[e][0];
+                            continue;
+                        }
                         for u in 0..nu[e] {
                             let inc = k.inc[e][u];
                             let mut ph = v.phases[e][u] + inc;

@@ -15,6 +15,7 @@ pub mod mseg;
 pub mod params;
 pub mod presets;
 pub mod render;
+pub mod samples;
 #[cfg(feature = "gui")]
 pub mod ui;
 pub mod wavetables;

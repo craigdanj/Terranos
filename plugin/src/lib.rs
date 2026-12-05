@@ -240,7 +240,8 @@ impl Instance {
     fn new(host: *const clap_host) -> Option<Box<Self>> {
         let factory = factory_bank()?;
         let (user, _) = wavetables::load_user_tables(&wavetables::user_dir());
-        let bank = Arc::new(factory.with_user(user));
+        let (samples, _) = terranos::samples::load_user_samples(&terranos::samples::user_dir());
+        let bank = Arc::new(factory.with_user(user).with_user_samples(samples));
         let params = Arc::new(Params::new(bank.factory_count()).ok()?);
         let shared = Arc::new(Shared::default());
         shared.host_clock.store(true, Ordering::Relaxed);

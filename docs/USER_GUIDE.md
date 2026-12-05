@@ -202,8 +202,8 @@ text at the bottom-left of the window.
 
 ![Engine](guide/engine.png)
 
-Each engine is an oscillator with three possible types, chosen with the
-**WAVE · ANALOG · FM** switch in its header.
+Each engine is a sound source with four possible types, chosen with the
+**WAVE · ANALOG · FM · SAMPLE** switch in its header.
 
 * **WAVE** plays a **wavetable**: a stack of single-cycle waveforms called
   **frames**. The **POSITION** control scans through the stack, morphing
@@ -214,6 +214,9 @@ Each engine is an oscillator with three possible types, chosen with the
 * **FM** reads the wavetable like WAVE, but its phase is bent by a hidden
   sine-wave *modulator*. This is frequency modulation, which makes bells,
   electric pianos, metallic tones and growls.
+* **SAMPLE** plays a recording, either straight like a sampler or as a
+  cloud of tiny overlapping **grains** that can freeze, stretch and scatter
+  it ([SAMPLE mode](#sample-mode)).
 
 ![Analog and FM engines](guide/engine-types.png)
 
@@ -277,6 +280,59 @@ gives the chorus-like pulse-width-modulation sound.
 
 FM sounds come alive when FM AMT follows an envelope: route **ENV 2** to
 **E1 WARP** so each note starts bright and mellows, like an electric piano.
+
+<a id="sample-mode"></a>
+**SAMPLE mode**
+
+![SAMPLE engine in GRANULAR mode](guide/sample-engine.png)
+
+The display shows the whole recording. Click or drag in it to set the
+position. Four built-in samples are always there: **Vox Choir** (a sung "ah"
+opening to "eh", C3), **Glass Bell** (C4), **Plucked String** (A2) and
+**Breath** (unpitched noise). Load your own with **⤓** in the header, by
+right-clicking the **SAMPLE** selector, or by dropping a `.wav` on an engine
+that's in SAMPLE mode.
+
+| Control | Range | What it does |
+|---|---|---|
+| **SAMPLE** selector | built-in + yours | Which recording. Choosing one also sets ROOT to its detected note |
+| **MODE** | SAMPLER · GRANULAR | How it's played (below) |
+| **START** / **POSITION** | 0–100 % | SAMPLER: where playback starts. GRANULAR: where in the recording the grains come from. Modulatable as E1/E2 POS, so an LFO or MSEG can move through the sound |
+| **COARSE, FINE, LEVEL, PAN** | as other modes | |
+| **ROOT** | C-1 – G9 | The note at which the sample plays at its own speed. Detected when you load a pitched sample; set it by hand if the detected note is wrong |
+
+UNISON and DETUNE don't apply in SAMPLE mode.
+
+*SAMPLER* plays the recording from START at the speed of the key you play
+(an octave up is twice as fast and half as long), like a classic sampler.
+
+| Control | What it does |
+|---|---|
+| **LOOP** | Off: the note goes silent when the recording ends. On: it jumps back to START and repeats while you hold the key |
+
+*GRANULAR* plays many short, overlapping, faded slices ("grains") of the
+recording. The pitch comes from the key you play, but the place in the
+recording is set separately, so you can stretch time, freeze a single
+moment into a pad, or scatter it into a shimmering texture.
+
+| Control | Range | What it does |
+|---|---|---|
+| **SIZE** (the WARP knob) | 10–500 ms | Length of each grain. Short grains sound buzzy and granular; long ones smooth and recognisable. Modulatable as E1/E2 WARP |
+| **DENSITY** | 2–200 grains/s | How often a new grain starts. Up to 24 grains overlap per note; levels are balanced automatically |
+| **SPRAY** | 0–100 % | Random spread of each grain's position around POSITION (shown as the shaded band) |
+| **SCAN** | −2× – +2× | How fast POSITION moves through the recording while a note plays. 1× is the original speed, 0.25× stretches it four times, 0 freezes it, negative plays backwards. The scan wraps round at the end |
+| **JITTER** | 0–100 % | Random pitch of each grain, up to ±1 semitone: a chorus-like shimmer |
+| **WIDTH** (the SPREAD knob) | 0–100 % | Random stereo position of each grain |
+
+Try it: load **Granular Choir**, hold a chord and turn SCAN to 0 to freeze
+the vowel, then sweep POSITION.
+
+**Your samples** are copied to **`~/.terranos/samples/`** and load
+automatically at start-up (the plugin too), up to **16** of them. Any WAV bit
+depth; stereo is mixed to mono; files longer than 20 seconds are cut to 20
+seconds; each is normalised. Remove one by right-clicking the SAMPLE selector
+and choosing **Remove "name"**. Presets remember your samples by name.
+Pitching a sample far up can sound a little gritty, as in vintage samplers.
 
 <a id="wavetables"></a>
 **Factory wavetables**
@@ -924,6 +980,8 @@ LFO set to 1/4 completes one cycle per beat.
 | Analog Brass | Lead | Two ANALOG engines (detuned saws and a sub pulse) with a brassy filter envelope |
 | FM Tine Piano | Keys | Two FM engines: an electric piano whose brightness follows the envelope and your velocity |
 | Synced Wobble | Bass | ANALOG bass with an LFO synced to 1/8 opening the filter; drive |
+| Granular Choir | Pad | GRANULAR engine on Vox Choir, slowly scanning and scattered, over a vowel wavetable; chorus and reverb |
+| Bell Sampler | Keys | Two SAMPLER engines: the glass bell with a plucked string an octave below, velocity-sensitive |
 | Arp Sequence | Sequence | Arpeggiator in UP/DN over two octaves with rests, accents, octave and fifth steps, and a synced dotted-eighth delay |
 
 ### Saving
@@ -1131,7 +1189,7 @@ instrument track.
 
 ### Automation
 
-All of Terranos's parameters (473) can be automated. They're grouped by
+All of Terranos's parameters (489) can be automated. They're grouped by
 section and named so they're easy to find in a host's list, for example
 *Engine 1 Position*, *Filter 1 Cutoff*, *Mod LFO 1 > F1 CUT*,
 *Arpeggiator On* and *Arp Step 3 Velocity*. Changes you make in Terranos's
@@ -1326,5 +1384,6 @@ read or change saved settings.
 | Tempo (desktop) | 40 – 240 BPM |
 | Arpeggiator | 16 steps, 1–4 octaves, up to 32 held keys |
 | Plugin formats | CLAP, VST3, AU (macOS) |
-| Plugin parameters | 473 |
+| Plugin parameters | 489 |
+| Samples | 4 built-in + 16 of yours, up to 20 s each; 24 grains per note |
 | Keyboard range | C2 – C7 on screen; full MIDI range via MIDI or Z/X |

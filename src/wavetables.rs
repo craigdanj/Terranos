@@ -45,6 +45,9 @@ pub struct Bank {
     harmonics: Vec<usize>,
     /// How many of `tables` are factory tables (the rest are imported).
     factory: usize,
+    /// Samples for the SAMPLE engine: factory first, then your own.
+    pub samples: Vec<Arc<crate::samples::Sample>>,
+    sample_factory: usize,
 }
 
 impl Bank {
@@ -366,10 +369,13 @@ pub fn factory_bank() -> Result<Bank, Error> {
             .collect();
         tables.push(Arc::new(b.table(name, &frames)?));
     }
+    let samples = crate::samples::factory_samples();
     Ok(Bank {
         tables,
         harmonics: b.harmonics(),
         factory: FACTORY.len(),
+        sample_factory: samples.len(),
+        samples,
     })
 }
 
@@ -499,7 +505,35 @@ impl Bank {
             tables,
             harmonics: self.harmonics.clone(),
             factory: self.factory,
+            samples: self.samples.clone(),
+            sample_factory: self.sample_factory,
         }
+    }
+
+    /// A new bank with these factory samples plus `user` samples.
+    pub fn with_user_samples(&self, user: Vec<Arc<crate::samples::Sample>>) -> Bank {
+        let mut samples = self.samples[..self.sample_factory].to_vec();
+        samples.extend(user.into_iter().take(crate::samples::MAX_USER_SAMPLES));
+        Bank {
+            tables: self.tables.clone(),
+            harmonics: self.harmonics.clone(),
+            factory: self.factory,
+            samples,
+            sample_factory: self.sample_factory,
+        }
+    }
+
+    pub fn user_samples(&self) -> Vec<Arc<crate::samples::Sample>> {
+        self.samples[self.sample_factory..].to_vec()
+    }
+
+    pub fn sample_names(&self) -> Vec<String> {
+        self.samples.iter().map(|s| s.name.clone()).collect()
+    }
+
+    /// Index of the sample called `name` (case-insensitive).
+    pub fn find_sample(&self, name: &str) -> Option<usize> {
+        self.samples.iter().position(|s| s.name.eq_ignore_ascii_case(name))
     }
 
     /// The imported tables in this bank.

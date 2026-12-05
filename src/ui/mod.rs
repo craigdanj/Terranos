@@ -140,10 +140,19 @@ pub fn install_theme(ctx: &egui::Context) {
 }
 
 /// Load the factory bank plus every imported table in the user folder.
+/// "C4"-style name of a MIDI note.
+pub fn note_name(n: f32) -> String {
+    const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let n = n.round().clamp(0.0, 127.0) as i32;
+    format!("{}{}", N[(n % 12) as usize], n / 12 - 1)
+}
+
 pub fn load_bank() -> Result<(Arc<Bank>, Vec<String>), Box<dyn std::error::Error>> {
     let factory = wavetables::factory_bank()?;
-    let (user, errors) = wavetables::load_user_tables(&wavetables::user_dir());
-    Ok((Arc::new(factory.with_user(user)), errors))
+    let (user, mut errors) = wavetables::load_user_tables(&wavetables::user_dir());
+    let (samples, e2) = crate::samples::load_user_samples(&crate::samples::user_dir());
+    errors.extend(e2);
+    Ok((Arc::new(factory.with_user(user).with_user_samples(samples)), errors))
 }
 
 impl App {
@@ -479,6 +488,84 @@ impl App {
         Ok(())
     }
 
+    /// Import `.wav` files as samples (copied to the samples folder) and
+    /// select the last one on `engine`, with its detected root note.
+    pub fn import_samples(&mut self, paths: &[PathBuf], engine: usize) {
+        let dir = crate::samples::user_dir();
+        let mut user = self.bank.user_samples();
+        let mut last = None;
+        let mut errors = vec![];
+        for path in paths {
+            if user.len() >= crate::samples::MAX_USER_SAMPLES {
+                errors.push(format!("only {} samples fit; remove one first", crate::samples::MAX_USER_SAMPLES));
+                break;
+            }
+            match crate::samples::import(path) {
+                Ok(smp) => {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let dest = dir.join(path.file_name().unwrap_or_default());
+                    if dest != *path {
+                        if let Err(e) = std::fs::copy(path, &dest) {
+                            errors.push(format!("couldn't copy to {}: {e}", dir.display()));
+                        }
+                    }
+                    let (name, root) = (smp.name.clone(), smp.root);
+                    user.retain(|t| !t.name.eq_ignore_ascii_case(&name));
+                    user.push(Arc::new(smp));
+                    last = Some((name, root));
+                }
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        if let Some((name, root)) = last {
+            let keep: Vec<String> = (0..2).map(|e| self.bank.samples.get(idx(&self.params.eng[e].sample)).map(|s| s.name.clone()).unwrap_or_default()).collect();
+            let bank = self.bank.with_user_samples(user);
+            for (e, n) in keep.iter().enumerate() {
+                let _ = self.params.eng[e].sample.set(bank.find_sample(n).unwrap_or(0) as f32);
+            }
+            self.install_bank(bank);
+            if let Some(i) = self.bank.find_sample(&name) {
+                let ep = &self.params.eng[engine];
+                let _ = ep.sample.set(i as f32);
+                let _ = ep.root.set(root);
+            }
+            self.message = format!("Loaded sample {name} into Engine {} (root note {})", engine + 1, crate::ui::note_name(root));
+        }
+        if !errors.is_empty() {
+            self.message = format!("Sample: {}", errors.join("; "));
+        }
+    }
+
+    /// Remove sample `index` (one of yours) and its file in the samples folder.
+    pub fn remove_sample(&mut self, index: usize) {
+        let Some(t) = self.bank.samples.get(index).cloned() else { return };
+        if !t.user {
+            return;
+        }
+        if let Ok(rd) = std::fs::read_dir(crate::samples::user_dir()) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(&t.name)) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let keep: Vec<String> = (0..2).map(|e| self.bank.samples.get(idx(&self.params.eng[e].sample)).map(|s| s.name.clone()).unwrap_or_default()).collect();
+        let user: Vec<_> = self.bank.user_samples().into_iter().filter(|u| !Arc::ptr_eq(u, &t)).collect();
+        let bank = self.bank.with_user_samples(user);
+        for (e, n) in keep.iter().enumerate() {
+            let _ = self.params.eng[e].sample.set(bank.find_sample(n).unwrap_or(0) as f32);
+        }
+        self.install_bank(bank);
+        self.message = format!("Removed sample {}", t.name);
+    }
+
+    pub fn pick_samples(&mut self, engine: usize) {
+        if let Some(files) = rfd::FileDialog::new().add_filter("Audio (WAV)", &["wav", "WAV"]).set_title("Load sample").pick_files() {
+            self.import_samples(&files, engine);
+        }
+    }
+
     /// Open a file dialog and import into `engine`.
     pub fn pick_wavetables(&mut self, engine: usize) {
         if let Some(files) = rfd::FileDialog::new()
@@ -511,7 +598,11 @@ impl App {
                 0
             }
         });
-        self.import_wavetables(&files, engine);
+        if idx(&self.params.eng[engine].kind) == crate::params::ENG_SAMPLE {
+            self.import_samples(&files, engine);
+        } else {
+            self.import_wavetables(&files, engine);
+        }
     }
 
     // -----------------------------------------------------------------------
