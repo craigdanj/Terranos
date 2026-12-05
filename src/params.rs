@@ -8,9 +8,9 @@ use std::sync::Arc;
 pub type P = Arc<Parameter>;
 
 /// Modulation sources, in matrix-row order.
-pub const SOURCES: [&str; 15] = [
+pub const SOURCES: [&str; 16] = [
     "ENV 2", "ENV 3", "LFO 1", "LFO 2", "VELO", "KEY", "WHEEL", "AFTER", "RAND", "M1", "M2", "M3",
-    "M4", "MSEG1", "MSEG2",
+    "M4", "MSEG1", "MSEG2", "SLIDE",
 ];
 pub const SRC_ENV2: usize = 0;
 pub const SRC_ENV3: usize = 1;
@@ -24,6 +24,8 @@ pub const SRC_RAND: usize = 8;
 pub const SRC_MACRO: usize = 9;
 /// MSEG 1 and 2 (appended, so older presets' matrix routes keep their numbers).
 pub const SRC_MSEG: usize = 13;
+/// Slide: CC 74 (per note with MPE), or a host's per-note brightness.
+pub const SRC_SLIDE: usize = 15;
 
 /// Modulation destinations, in matrix-column order.
 pub const DESTS: [&str; 18] = [
@@ -260,6 +262,10 @@ pub struct Params {
     pub bend: P,
     /// Oscillator oversampling: 0 = off, 1 = 2×, 2 = 4×.
     pub quality: P,
+    /// MPE: per-note pitch, pressure and slide on MIDI channels 2–16.
+    pub mpe: P,
+    /// Pitch-bend range of MPE member channels, in semitones.
+    pub mpe_bend: P,
     pub volume: P,
     pub wheel: P,
     pub fx_on: [P; NFX],
@@ -473,6 +479,8 @@ impl Params {
         let glide = p(a, "voice.glide", "Glide", 0.0, 2.0, 0.0, "s")?;
         let bend = p(a, "voice.bend", "Bend range", 0.0, 24.0, 2.0, "st")?;
         let quality = p(a, "voice.quality", "Oversampling", 0.0, 2.0, 1.0, "")?;
+        let mpe = p(a, "mpe.on", "MPE", 0.0, 1.0, 0.0, "")?;
+        let mpe_bend = p(a, "mpe.bend", "MPE bend range", 1.0, 96.0, 48.0, "st")?;
         let volume = p(a, "master.volume", "Volume", 0.0, 1.0, 0.8, "")?;
         let wheel = p(a, "perf.wheel", "Mod wheel", 0.0, 1.0, 0.0, "")?;
         let fx_on = [
@@ -623,6 +631,8 @@ impl Params {
             glide,
             bend,
             quality,
+            mpe,
+            mpe_bend,
             volume,
             wheel,
             fx_on,

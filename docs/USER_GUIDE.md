@@ -613,6 +613,8 @@ Change or add routes in the matrix rows **M1–M4** on the MOD page.
 | **POLY / MONO / LEGATO** | — | **Poly**: up to 16 notes at once. **Mono**: one note at a time, retriggering the envelopes on each key. **Legato**: one note; overlapping notes slide without retriggering envelopes (good for leads and basses) |
 | **GLIDE** | Off – 2 s | Portamento: pitch slides between notes. Works in all modes; most natural in Mono/Legato |
 | **BEND** | 0–24 semitones | Pitch-bend wheel range (default ±2) |
+| **MPE** | on/off | Per-note pitch, pressure and slide from an MPE controller ([MPE](#mpe)) |
+| **MPE BEND** (shown when MPE is on) | ±1–96 semitones | Each note's own pitch-bend range (default ±48) |
 | **1× · 2× · 4×** (header) | — | Oscillator **oversampling** (default 2×); see below |
 
 **Oversampling.** Warp modes and FM create harmonics above what the
@@ -657,7 +659,7 @@ sweeps stay smooth, without the stepped "zipper" sound.
   when released.
 * **MOD wheel:** drag to set a value; it stays put. It's the **WHEEL**
   modulation source and follows a MIDI controller's mod wheel (CC 1).
-* **Source chips** (VELO, KEY, WHEEL, AFTER, RAND): drag one onto a knob to
+* **Source chips** (VELO, KEY, WHEEL, AFTER, SLIDE, RAND): drag one onto a knob to
   modulate it ([section 6](#three-ways-to-make-a-connection)).
 * **OUTPUT** scope: the waveform currently leaving Terranos.
 
@@ -692,8 +694,8 @@ with a slider:
 |---|---|
 | **MODULATORS** and **MSEG** panel headers | The source on the selected tab (ENV 2, LFO 1, MSEG 2…) |
 | **MACROS** panel | M1–M4 |
-| Next to the keyboard (every page) | VELO, KEY, WHEEL, AFTER, RAND |
-| **SOURCES** panel on the MOD page | All 15 |
+| Next to the keyboard (every page) | VELO, KEY, WHEEL, AFTER, SLIDE, RAND |
+| **SOURCES** panel on the MOD page | All 16 |
 
 While you drag, every knob that can be modulated gets an outline, and the
 one under the pointer shows the route it will make (for example
@@ -716,7 +718,8 @@ Each drop is one undo step.
 | **VELO** | 0 → 1 | How hard the key was struck (for arp notes: after the step's velocity) |
 | **KEY** | −1 ↔ +1 | Note position: 0 at middle C, ±1 four octaves away |
 | **WHEEL** | 0 → 1 | Mod wheel (on screen or MIDI CC 1) |
-| **AFTER** | 0 → 1 | Channel aftertouch from a MIDI keyboard |
+| **AFTER** | 0 → 1 | Aftertouch: channel pressure, polyphonic aftertouch for that key, or the note's own pressure with MPE |
+| **SLIDE** | 0 → 1 | CC 74: the note's own slide with MPE (finger moving up and down the key), otherwise CC 74 on any channel. Also a host's per-note brightness |
 | **RAND** | −1 ↔ +1 | A new random value for every note |
 | **M1–M4** | 0 → 1 | The four macro knobs |
 | **MSEG1, MSEG2** | 0 → 1 | The drawn shapes; restart with each note |
@@ -770,7 +773,7 @@ in orange for negative amounts.
 
 ### Sources panel
 
-Draggable chips and live meters for all 15 sources, showing what each is doing for the most
+Draggable chips and live meters for all 16 sources, showing what each is doing for the most
 recently played note. It's useful for checking that an LFO is moving, or
 how velocity and aftertouch arrive from your keyboard. Bipolar sources rest
 in the middle.
@@ -1094,11 +1097,47 @@ when Terranos is a plugin. Terranos responds on **all MIDI channels** to:
 | Message | Effect |
 |---|---|
 | Note on / off | Play notes with velocity (through the arpeggiator when it's on) |
-| Pitch bend | Bends by the **BEND** range |
+| Pitch bend | Bends by the **BEND** range (with MPE on, channels 2–16 bend only their own notes) |
 | CC 1 (mod wheel) | Sets the on-screen MOD wheel and the WHEEL source |
 | CC 64 (sustain pedal) | Holds released notes until the pedal comes up |
 | Channel aftertouch | The AFTER source |
+| Polyphonic aftertouch | The AFTER source, for that key only |
+| CC 74 | The SLIDE source |
 | CC 123 (all notes off) | Releases everything and stops the arpeggiator |
+
+### MPE
+
+MPE (MIDI Polyphonic Expression) controllers, such as a ROLI Seaboard,
+LinnStrument, Sensel Morph, Osmose or an MPE-capable app, give every note
+its own pitch bend, pressure and slide, so you can bend one note of a
+chord, swell another and brighten a third.
+
+Turn on **MPE** in the **VOICE** panel and set your controller to MPE (lower
+zone: master channel 1, notes on channels 2–16).
+
+| Per note | Comes from | Does |
+|---|---|---|
+| Pitch | Pitch bend on the note's channel | Bends just that note by up to **MPE BEND** (±1–96 semitones, default ±48, the MPE standard; match it to your controller) |
+| Pressure | Channel pressure on the note's channel | The note's **AFTER** source |
+| Slide | CC 74 on the note's channel | The note's **SLIDE** source |
+
+Messages on channel 1 still act on everything: its pitch bend uses the normal
+**BEND** range, and its pressure, CC 74, mod wheel and sustain are global.
+
+Pressure and slide do nothing until you route them. Good starting points:
+**AFTER → AMP** or **AFTER → F1 CUT** for swells, **SLIDE → E1 POS** to
+scan the wavetable, **SLIDE → F1 CUT** for brightness. Drag the AFTER and
+SLIDE chips next to the keyboard onto any knob.
+
+Notes:
+
+* The arpeggiator plays notes on one channel, so per-note expression doesn't
+  carry through it.
+* In MONO and LEGATO modes the single voice follows the channel of the note
+  that's sounding.
+* As a plugin, Terranos accepts MPE MIDI and also the host's own per-note
+  expressions: CLAP and VST3 note expressions for tuning (pitch), pressure
+  (AFTER) and brightness (SLIDE) work with MPE switched off.
 
 <a id="midi-learn"></a>
 ### MIDI learn
@@ -1234,7 +1273,7 @@ instrument track.
 
 ### Automation
 
-All of Terranos's parameters (584) can be automated. They're grouped by
+All of Terranos's parameters (604) can be automated. They're grouped by
 section and named so they're easy to find in a host's list, for example
 *Engine 1 Position*, *Filter 1 Cutoff*, *Mod LFO 1 > F1 CUT*,
 *Arpeggiator On* and *Arp Step 3 Velocity*. Changes you make in Terranos's
@@ -1421,7 +1460,7 @@ read or change saved settings.
 | Unison | 7 oscillators per engine |
 | Factory wavetables | 12 tables × 32 frames |
 | Imported or drawn wavetables | 16 tables × up to 256 frames |
-| Modulation | 15 sources × 18 destinations (14 synth + FX A–D) |
+| Modulation | 16 sources × 18 destinations (14 synth + FX A–D) |
 | MSEG | 2 shapes, 2–16 points each, 20 ms – 30 s or 4 bars – 1/32 synced |
 | Envelope times | 1 ms – 8 s |
 | LFO rate | 0.02 – 20 Hz, or 4 bars – 1/32 synced |
@@ -1429,7 +1468,7 @@ read or change saved settings.
 | Tempo (desktop) | 40 – 240 BPM |
 | Arpeggiator | 16 steps, 1–4 octaves, up to 32 held keys |
 | Plugin formats | CLAP, VST3, AU (macOS) |
-| Plugin parameters | 584 |
+| Plugin parameters | 604 |
 | Effects | 8, any order; 4 FX modulation slots |
 | Samples | 4 built-in + 16 of yours, up to 20 s each; 24 grains per note |
 | Keyboard range | C2 – C7 on screen; full MIDI range via MIDI or Z/X |

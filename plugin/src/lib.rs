@@ -535,6 +535,27 @@ unsafe fn read_events(
                         push(MidiMessage::AllNotesOff);
                     }
                 }
+                CLAP_EVENT_NOTE_EXPRESSION
+                    if h.size as usize >= size_of::<clap_event_note_expression>() =>
+                {
+                    // per-note tuning, pressure and brightness (VST3 note
+                    // expression arrives here too, through the wrapper)
+                    let e = &*header.cast::<clap_event_note_expression>();
+                    use soniclaw::core::{NoteExpression as X, NoteTarget};
+                    let x = match e.expression_id {
+                        CLAP_NOTE_EXPRESSION_TUNING => Some(X::Tuning),
+                        CLAP_NOTE_EXPRESSION_PRESSURE => Some(X::Pressure),
+                        CLAP_NOTE_EXPRESSION_BRIGHTNESS => Some(X::Timbre),
+                        _ => None,
+                    };
+                    if let Some(expression) = x {
+                        push(MidiMessage::NoteExpression {
+                            target: NoteTarget { note_id: e.note_id, channel: e.channel, key: e.key },
+                            expression,
+                            value: e.value,
+                        });
+                    }
+                }
                 CLAP_EVENT_MIDI if h.size as usize >= size_of::<clap_event_midi>() => {
                     let e = &*header.cast::<clap_event_midi>();
                     let mut parser = soniclaw::midi::Parser::default();
@@ -972,7 +993,7 @@ unsafe extern "C" fn note_ports_get(
         }
         *out = clap_note_port_info {
             id: 0,
-            supported_dialects: CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI,
+            supported_dialects: CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE,
             preferred_dialect: CLAP_NOTE_DIALECT_CLAP,
             name: [0; 256],
         };
