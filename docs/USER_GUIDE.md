@@ -188,14 +188,37 @@ it, or click the switch and use the arrow keys.
 | **↶ ↷** | Undo / redo ([section 3](#undo-and-redo)) |
 | **☆ Star** | Add the current preset to your favourites, or remove it |
 | **Die** | A new random sound. **Shift-click** varies the current sound a little instead. See [Random sounds](#random-sounds) |
+| **CPU** | How hard the audio thread is working (see below) |
 | **Voice count** (`4 / 16`) and LED | Voices currently sounding |
-| **TEMPO** | Beats per minute for synced LFOs, the delay and the arpeggiator. In a plugin it shows the host's tempo, labelled **HOST** |
-| **VOLUME** | Master output volume |
+| **BPM** box | Tempo for synced LFOs, the delay and the arpeggiator. In a plugin it shows the host's tempo, labelled **HOST** |
+| **Volume knob** | Master output volume |
 | **Meters** | Left and right output levels with peak hold |
 | **⚙ Gear** | Audio and MIDI settings (in the plugin: interface size and panic) |
 
 Status messages, such as "Loaded Prism Pad" or "Imported …", appear in small
 text at the bottom-left of the window.
+
+### The CPU meter
+
+The number is the **average share of real time** the sound engine needs:
+each audio block of, say, 5 ms that takes 1 ms to compute reads **20%**. The
+bar shows the same, and the white mark is the **recent peak**, which matters
+more: if a single block takes longer than it lasts, you hear a click or
+dropout. The meter turns orange above 50% peak and red above 75%. Hover over
+it for both numbers.
+
+The biggest costs, roughly in order:
+
+* **Voices × unison**: 16 voices with 7-voice unison on both engines is 224
+  oscillators.
+* **Oversampling** (the 1× / 2× / 4× switch in VOICE) when a warp mode or
+  FM is in use: 4× costs about twice as much as 2×.
+* **GRANULAR** at high density with long grains, and the **reverb**.
+
+To bring it down: play fewer notes at once, lower UNISON, choose 1× or 2×,
+turn off unused effects, or (desktop app) choose a different audio device. In
+a plugin, the host's buffer size also matters: very small buffers leave
+less room for the peak.
 
 ---
 

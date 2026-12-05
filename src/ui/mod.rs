@@ -726,7 +726,7 @@ impl App {
                     self.show_settings = !self.show_settings;
                 }
                 ui.allocate_ui_with_layout(
-                    Vec2::new(110.0, 30.0),
+                    Vec2::new(90.0, 30.0),
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
@@ -736,13 +736,13 @@ impl App {
                             Meter::new(a.peak[0])
                                 .peak(a.hold[0])
                                 .horizontal()
-                                .size(Vec2::new(110.0, 7.0)),
+                                .size(Vec2::new(90.0, 7.0)),
                         );
                         ui.add(
                             Meter::new(a.peak[1])
                                 .peak(a.hold[1])
                                 .horizontal()
-                                .size(Vec2::new(110.0, 7.0)),
+                                .size(Vec2::new(90.0, 7.0)),
                         );
                     },
                 );
@@ -755,11 +755,11 @@ impl App {
                             .default_value(0.8)
                             .show_value(false),
                     )
+                    .on_hover_text("Volume")
                     .changed()
                 {
                     let _ = self.params.volume.set(v);
                 }
-                crug::caption(ui, "VOLUME");
                 ui.add_space(6.0);
                 controls::tempo_box(ui, &self.params, &self.shared, self.host.host_clock());
                 ui.add_space(6.0);
@@ -770,6 +770,8 @@ impl App {
                         .radius(4.0),
                 );
                 crug::caption(ui, &format!("{voices:>2} / 16"));
+                ui.add_space(6.0);
+                controls::cpu_meter(ui, &self.shared);
             });
         });
     }
