@@ -97,7 +97,8 @@ To use Terranos in a DAW instead, see [Using Terranos as a plugin](#14-using-ter
  ENGINE 2 ─┼─► FILTER 1 ─► FILTER 2 ─► AMP ─► PAN ─┐
  NOISE    ─┘   (serial, parallel or F1 only)       │
                                                    ▼
-                 DRIVE ─► CHORUS ─► PHASER ─► DELAY ─► REVERB ─► VOLUME ─► output
+        8 EFFECTS in your order (default DRIVE ─► FILTER ─► EQ ─► COMP ─►
+        CHORUS ─► PHASER ─► DELAY ─► REVERB) ─► VOLUME ─► output
 ```
 
 * Every note gets its own **voice**: its own oscillators, filters and
@@ -107,7 +108,8 @@ To use Terranos in a DAW instead, see [Using Terranos as a plugin](#14-using-ter
 * **Modulators** (envelopes, LFOs, velocity, mod wheel, macros…) change voice
   settings while a note plays. They're connected through the **modulation
   matrix**.
-* The **effects** process the mix of all voices.
+* The **effects** process the mix of all voices, in the order you set on the
+  FX page. Modulation can reach them too, through the FX A–D slots.
 
 ---
 
@@ -890,14 +892,31 @@ it by feel. In the plugin it shows the host's tempo.
 
 ![FX slots](guide/fx-slots.png)
 
-Five effects in a fixed order: **Drive → Chorus → Phaser → Delay → Reverb**.
-Each has a **⏻ power** button in its header; switched-off effects grey out
-and use no processing. Turning an effect back on starts it from silence, so
-you won't hear an old tail.
+Eight effects in an order you choose. Each has a **⏻ power** button in its
+header; switched-off effects grey out and use no processing. Turning an
+effect back on starts it from silence, so you won't hear an old tail.
+
+**The signal chain**
+
+The row of chips at the top of the page shows the order the sound goes
+through, left to right, and the panels below are laid out in the same order.
+
+* **Drag a chip** onto another position to move that effect there.
+* **‹ ›** in an effect's header move it one place earlier or later.
+* **Click a chip** to switch that effect on or off.
+
+The default order is DRIVE → FILTER → EQ → COMP → CHORUS → PHASER → DELAY →
+REVERB. Order matters: drive before the filter gives a classic squelchy
+filtered distortion; the filter before drive gives a rawer, buzzier tone;
+compressing after the delay pumps the echoes, before it keeps them even.
+The order is saved in presets and can be undone like any other change.
 
 | Effect | Controls |
 |---|---|
-| **DRIVE** | **DRIVE** (amount of saturation) · **MIX** (dry/driven blend) |
+| **DRIVE** | **Type:** SOFT (smooth saturation) · HARD (clipping) · TUBE (warm, uneven, adds even harmonics) · FOLD (wave folding, metallic) · CRUSH (fewer bits and a lower sample rate as DRIVE rises) · RECT (rectifier: adds an octave and grit). **DRIVE** amount · **TONE** (dark ↔ open) · **MIX** (dry/driven blend). The shaping runs 2× oversampled |
+| **FILTER** | **Type** LP24 · LP12 · BP · HP · NOTCH · LADDER (the same filters as the synth) · **CUTOFF** · **RESO** · **DRIVE** · **MIX**. It filters the whole mix, so one cutoff sweep moves every note together, unlike the per-voice filters |
+| **EQ** | A curve display, then **LOW** shelf gain and **LOW FREQ**, a **MID** bell with **MID FREQ** and **MID Q** (width), and **HIGH** shelf gain and **HIGH FREQ**. Gains ±18 dB |
+| **COMP** | **THRESH** −48–0 dB · **RATIO** 1:1–20:1 · **ATTACK** 0.1–100 ms · **RELEASE** 10–1000 ms · **MAKEUP** gain · **MIX** (below 100 % for parallel compression). Stereo-linked with a soft knee; the **GR** meter shows gain reduction |
 | **CHORUS** | **RATE** 0.01–10 Hz · **DEPTH** 0–12 ms · **MIX** |
 | **PHASER** | **RATE** 0.05–5 Hz · **DEPTH** · **FEEDBACK** (negative and positive give different colours) · **MIX** |
 | **DELAY** | **SYNC** switch (header) · **TIME** 10–2000 ms, or a note length when synced · **FEEDBACK** 0–95 % (number of repeats) · **TONE** (darker ↔ brighter repeats) · **PING-PONG** (how strongly echoes bounce left/right) · **MIX** |
@@ -906,6 +925,32 @@ you won't hear an old tail.
 With the delay's **SYNC** on, TIME picks a note value (for example 1/8 D,
 the dotted eighth that suits many arpeggios) and follows the tempo. Synced
 times longer than 4 seconds are capped at 4 seconds.
+
+### Modulating effects
+
+Any effect knob (except the type switches) can be modulated, through four
+**FX modulation slots, FX A–D**. They're the last four columns of the
+modulation matrix.
+
+* **Drag a source chip onto an effect knob.** Terranos gives the knob a free
+  slot and routes the source to it at +50 % (Shift: −50 %). The knob then
+  shows a modulation ring like the synth's knobs.
+* **Right-click an effect knob** → **Modulate this…** to give it a slot, then
+  set amounts with the sliders in the same menu. **Stop modulating** frees
+  the slot.
+* On the MOD page, the **FX A–D** menus under the matrix show and change
+  which setting each slot moves.
+
+An amount of +100 % moves the setting across its whole range (on a
+logarithmic scale for frequencies and times). The knob itself doesn't move,
+so your setting stays as you left it. Because the effects work on the
+mixed sound, the modulation follows the **most recently played note**'s
+sources (its envelopes, LFOs and MSEGs), plus the wheel, aftertouch and
+macros. When nothing is playing it eases back to the knob's setting.
+
+Ideas: MSEG 1 in LOOP mode on **FILTER CUTOFF** for a rhythmic filter; a
+macro on **REVERB MIX** and **DELAY FEEDBACK** together; the mod wheel on
+**DRIVE DRIVE** for a lead that growls when you push it.
 
 ### Output section
 
@@ -1189,7 +1234,7 @@ instrument track.
 
 ### Automation
 
-All of Terranos's parameters (489) can be automated. They're grouped by
+All of Terranos's parameters (584) can be automated. They're grouped by
 section and named so they're easy to find in a host's list, for example
 *Engine 1 Position*, *Filter 1 Cutoff*, *Mod LFO 1 > F1 CUT*,
 *Arpeggiator On* and *Arp Step 3 Velocity*. Changes you make in Terranos's
@@ -1365,7 +1410,7 @@ read or change saved settings.
 | Voice | poly, glide off, bend ±2 semitones, oversampling 2× |
 | Tempo | 120 BPM |
 | Arpeggiator | off · UP · 1/16 · 1 octave · gate 60 % · no swing · 16 steps, all on, full velocity · latch off |
-| FX | Delay and Reverb on; Drive, Chorus, Phaser off; delay sync off (1/8 D when synced) |
+| FX | Delay and Reverb on; the rest off; default order Drive → Filter → EQ → Comp → Chorus → Phaser → Delay → Reverb; delay sync off (1/8 D when synced); FX A–D unassigned |
 | Volume | 80 % |
 
 ### Limits
@@ -1376,7 +1421,7 @@ read or change saved settings.
 | Unison | 7 oscillators per engine |
 | Factory wavetables | 12 tables × 32 frames |
 | Imported or drawn wavetables | 16 tables × up to 256 frames |
-| Modulation | 15 sources × 14 destinations |
+| Modulation | 15 sources × 18 destinations (14 synth + FX A–D) |
 | MSEG | 2 shapes, 2–16 points each, 20 ms – 30 s or 4 bars – 1/32 synced |
 | Envelope times | 1 ms – 8 s |
 | LFO rate | 0.02 – 20 Hz, or 4 bars – 1/32 synced |
@@ -1384,6 +1429,7 @@ read or change saved settings.
 | Tempo (desktop) | 40 – 240 BPM |
 | Arpeggiator | 16 steps, 1–4 octaves, up to 32 held keys |
 | Plugin formats | CLAP, VST3, AU (macOS) |
-| Plugin parameters | 489 |
+| Plugin parameters | 584 |
+| Effects | 8, any order; 4 FX modulation slots |
 | Samples | 4 built-in + 16 of yours, up to 20 s each; 24 grains per note |
 | Keyboard range | C2 – C7 on screen; full MIDI range via MIDI or Z/X |
