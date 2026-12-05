@@ -140,6 +140,7 @@ fn engine_module(app: &mut App, ui: &mut Ui, e: usize) {
     let ep = &params.eng[e];
     let kind = idx(&ep.kind).min(2);
     let import = std::cell::Cell::new(false);
+    let edit: std::cell::Cell<Option<(Option<usize>, bool)>> = std::cell::Cell::new(None);
     let mut remove = None;
     let r = Module::new(if e == 0 { "ENGINE 1" } else { "ENGINE 2" })
         .id_salt(("engine", e))
@@ -148,6 +149,9 @@ fn engine_module(app: &mut App, ui: &mut Ui, e: usize) {
             segmented(ui, &ep.kind, &ENGINE_TYPES, accent, 58.0).on_hover_text("WAVE: wavetable · ANALOG: virtual-analog shapes · FM: wavetable carrier, sine modulator");
             if kind != ENG_ANALOG && ui.add(IconButton::new(Icon::Download).ghost().diameter(26.0).tooltip("Import wavetable (.wav)… — or drop a file on this engine")).clicked() {
                 import.set(true);
+            }
+            if kind != ENG_ANALOG && ui.add(PillButton::new("EDIT").accent(accent)).on_hover_text("Open the wavetable editor with this table (right-click the table name for more)").clicked() {
+                edit.set(Some((Some(idx(&ep.table)), false)));
             }
         })
         .show(ui, |ui| {
@@ -183,6 +187,18 @@ fn engine_module(app: &mut App, ui: &mut Ui, e: usize) {
                     sel.context_menu(|ui| {
                         if ui.button("Import wavetable…").clicked() {
                             import.set(true);
+                            ui.close();
+                        }
+                        if ui.button(format!("Edit a copy of \"{}\"…", bank.tables[t].name)).clicked() {
+                            edit.set(Some((Some(t), false)));
+                            ui.close();
+                        }
+                        if ui.button("New wavetable…").clicked() {
+                            edit.set(Some((None, false)));
+                            ui.close();
+                        }
+                        if ui.button("Wavetable from audio…").clicked() {
+                            edit.set(Some((None, true)));
                             ui.close();
                         }
                         if bank.tables[t].user && ui.button(format!("Remove \"{}\"", bank.tables[t].name)).clicked() {
@@ -229,6 +245,9 @@ fn engine_module(app: &mut App, ui: &mut Ui, e: usize) {
     app.engine_rects[e] = r.response.rect;
     if import.get() {
         app.pick_wavetables(e);
+    }
+    if let Some((from, audio)) = edit.get() {
+        app.open_wt_editor(e, from, audio);
     }
     if let Some(t) = remove {
         app.remove_wavetable(t);

@@ -19,7 +19,7 @@ inside a DAW, with the same interface in all of them.
 4. [The top bar](#4-the-top-bar)
 5. [SYNTH page](#5-synth-page)
    - [Engines 1 and 2](#51-engines-1-and-2)
-   - [Importing wavetables](#52-importing-wavetables)
+   - [Importing and making wavetables](#52-importing-and-making-wavetables)
    - [Filters](#53-filters)
    - [Amp](#54-amp)
    - [Modulators](#55-modulators)
@@ -236,8 +236,9 @@ Each engine is an oscillator with three possible types, chosen with the
 | Control | Range | What it does |
 |---|---|---|
 | **Wavetable view** | — | All frames of the table in 3-D. The bright line is the frame at the current position; a paler line shows the live modulated position while notes play |
-| **TABLE** selector | factory + imported | Click the left/right half to choose a table (see [the table list](#wavetables)). Right-click it to import or remove tables |
-| **⤓ Import** (header) | — | Import a `.wav` wavetable ([section 5.2](#52-importing-wavetables)) |
+| **TABLE** selector | factory + imported | Click the left/right half to choose a table (see [the table list](#wavetables)). Right-click it to import, create, edit or remove tables |
+| **⤓ Import** (header) | — | Import a `.wav` wavetable ([section 5.2](#52-importing-and-making-wavetables)) |
+| **EDIT** (header) | — | Open the [wavetable editor](#the-wavetable-editor) with a copy of this table |
 | **WARP MODE** | OFF · BEND · SYNC · MIRR | Reshapes the waveform. The amount is set with **WARP** |
 | **POSITION** | 0–100 % | Where in the table to read. 0 % is the first frame, 100 % the last |
 | **WARP** | 0–100 % | Warp amount (no effect when WARP MODE is OFF) |
@@ -299,7 +300,7 @@ Imported tables follow the factory ones in the TABLE list. Every table,
 factory or imported, is band-limited, so high notes stay clean instead of
 aliasing.
 
-### 5.2 Importing wavetables
+### 5.2 Importing and making wavetables
 
 You can load your own wavetables from `.wav` files, such as tables made for
 other wavetable synths, single-cycle waveforms, or slices of any sound.
@@ -346,6 +347,91 @@ also delete files from the folder yourself while Terranos is closed.
 
 Presets remember imported tables **by name**. A preset that uses a table you
 no longer have falls back to Basic Shapes.
+
+#### The wavetable editor
+
+Make your own tables by drawing them, or by analysing a recording.
+
+![Wavetable editor](guide/wavetable-editor.png)
+
+**Opening it** (WAVE or FM mode):
+
+* **EDIT** in the engine header: edit a copy of the table that's selected.
+* Right-click the **TABLE** selector: **Edit a copy of "name"…**, **New
+  wavetable…** (starts from one sine frame) or **Wavetable from audio…**
+  (asks for a `.wav` straight away).
+
+Editing never changes a factory table or the sound that's playing until you
+save.
+
+**Frames**
+
+A table is a stack of frames, each one cycle of a waveform. The engine's
+POSITION knob sweeps through them.
+
+| Control | What it does |
+|---|---|
+| **FRAME ‹ ›** | Step through the frames. You can also drag the 3-D view on the right |
+| **Duplicate** | Copy this frame and insert it after (up to 256 frames) |
+| **Delete** | Remove this frame |
+| **Undo** | Step back through edits made in this window |
+
+**Drawing a frame**
+
+* Draw on the large display with the mouse. Fast strokes are joined up, so
+  you can sketch freely. The frames either side are shown faintly to help
+  you keep a morph smooth.
+* **SINE, TRI, SAW, SQUARE, NOISE, CLEAR** replace the frame with a basic
+  shape.
+* **SMOOTH** halves the number of harmonics, which rounds off hard edges.
+  Press it again for a softer result.
+* **NORMALISE** removes any DC offset and scales the frame to full level.
+  (Frames are normalised when the table is saved anyway.)
+
+**Harmonics**
+
+The bars under the drawing show the strength of the first 32 harmonics of
+the frame, on a decibel scale (top = full level, bottom = −60 dB). Drag a bar
+up or down to change that harmonic; its phase is kept. Dragging across the
+bars draws a spectrum.
+
+**Morphing key frames**
+
+Draw a few key frames (for example a sine, then a saw, then a square), set
+the number box under **WHOLE TABLE** (2–256, default 32) and press **MORPH TO
+FRAMES**. Terranos crossfades between neighbouring key frames to make that
+many frames, so POSITION sweeps smoothly from one to the next.
+
+**From audio (spectral analysis)**
+
+Turn a recording of a pitched sound, such as a sung vowel, a bowed note, a
+synth or a sampled instrument, into a table:
+
+1. Set how many frames to take across the recording (the **fr** box, default
+   64).
+2. Leave the **Hz** box at 0 to detect the pitch automatically, or type the
+   pitch if detection picks the wrong octave.
+3. Press **ANALYSE AUDIO FILE…** and choose a `.wav`.
+
+Terranos skips quiet lead-in and tail, then takes evenly spaced moments
+across the sound. At each it measures the strength and phase of every
+harmonic (over a window four cycles long, following small pitch changes such
+as vibrato) and rebuilds one clean cycle from them. Phases are lined up with
+the fundamental, so neighbouring frames morph without cancelling out. The
+result keeps the recording's tone and how it changes over time, with no
+clicks or pitch wobble. Noisy or chord-like sounds don't analyse well.
+
+The status line shows the detected pitch. You can then draw on, smooth or
+morph the frames like any others.
+
+**Saving**
+
+**SAVE & USE ON ENGINE n** builds the table, with the same band-limiting as
+the factory tables, writes it to `~/.terranos/wavetables/<name>.wav` and
+selects it on that engine. Saving with the name of one of your tables
+replaces it; factory names can't be used. The same limit of **16** of your
+own tables applies. The file is an ordinary wavetable `.wav` (with a `clm`
+frame-size chunk), so other wavetable synths can open it too.
 
 ### 5.3 Filters
 
@@ -1231,7 +1317,7 @@ read or change saved settings.
 | Polyphony | 16 voices |
 | Unison | 7 oscillators per engine |
 | Factory wavetables | 12 tables × 32 frames |
-| Imported wavetables | 16 tables × up to 256 frames |
+| Imported or drawn wavetables | 16 tables × up to 256 frames |
 | Modulation | 15 sources × 14 destinations |
 | MSEG | 2 shapes, 2–16 points each, 20 ms – 30 s or 4 bars – 1/32 synced |
 | Envelope times | 1 ms – 8 s |
