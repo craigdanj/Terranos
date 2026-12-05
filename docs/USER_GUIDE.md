@@ -866,12 +866,39 @@ playing now. Steps beyond the **STEPS** length are dimmed and skipped.
 |---|---|
 | **STEP** | Click a pad to turn the step into a **rest** (its light goes out) or back on. The arp still waits for a rest, but doesn't move to the next note |
 | **VELOCITY** | Drag up/down across the bars to draw velocities. A step's velocity scales the velocity you played: accents at 100 %, ghost notes at 30–50 % |
-| **TRANSPOSE** | Drag or double-click to shift a step by up to ±12 semitones, for octave jumps, fifths and melodic patterns |
+| **TRANSPOSE** | Drag or double-click to shift a step by up to ±12 semitones, for octave jumps, fifths and melodic patterns. With a **SCALE** set, the numbers are scale degrees instead (shown as "deg"): +2 is a third in key, +7 an octave in a seven-note scale |
+
+**RANDOMISE** (header) makes a new random pattern: some rests (step 1 always
+plays), accents that favour the beat, and occasional transposes (octaves,
+fifths and fourths, or scale degrees when a scale is set). Press it until you
+like what you hear; **undo** brings back the previous pattern.
 
 **RESET** (header) turns every step on at full velocity with no transpose.
 
 Velocity changes sound strongest when something responds to velocity: the
 **VELOCITY** knob in the AMP panel, or a **VELO** route to a filter cutoff.
+
+### Key & chord
+
+![Key and chord memory](guide/arp-key-chord.png)
+
+**SCALE** and **ROOT** keep the arpeggio in key. Any note outside the scale
+(from the keys you hold, or after a step's transpose) moves to the nearest
+note of the scale; when two are equally near, the lower one wins. Step
+transposes count scale degrees. Scales: MAJOR, MINOR, DORIAN, PHRYGIAN,
+LYDIAN, MIXOLYDIAN, HARM MINOR, MAJ PENTA, MIN PENTA, BLUES, WHOLE TONE (OFF
+leaves notes alone). Octave steps from OCTAVES stay exact.
+
+**CHORD MEMORY** turns each key you press into a stored chord built on that
+key, so one finger plays full chords. It works with the arpeggiator on (the
+chord's notes become the notes it arpeggiates) and off (the chord plays
+directly).
+
+To store a chord, click **LEARN** (it reads PLAY A CHORD…), play the chord
+and let go of all its keys. Its shape, relative to its lowest note and up to
+two octaves wide, is saved and chord memory switches on. The line underneath
+shows the stored chord built on C. The default is a major triad. The chord
+is saved in presets.
 
 ### Clock
 
@@ -1273,7 +1300,7 @@ instrument track.
 
 ### Automation
 
-All of Terranos's parameters (604) can be automated. They're grouped by
+All of Terranos's parameters (608) can be automated. They're grouped by
 section and named so they're easy to find in a host's list, for example
 *Engine 1 Position*, *Filter 1 Cutoff*, *Mod LFO 1 > F1 CUT*,
 *Arpeggiator On* and *Arp Step 3 Velocity*. Changes you make in Terranos's
@@ -1468,7 +1495,7 @@ read or change saved settings.
 | Tempo (desktop) | 40 – 240 BPM |
 | Arpeggiator | 16 steps, 1–4 octaves, up to 32 held keys |
 | Plugin formats | CLAP, VST3, AU (macOS) |
-| Plugin parameters | 604 |
+| Plugin parameters | 608 |
 | Effects | 8, any order; 4 FX modulation slots |
 | Samples | 4 built-in + 16 of yours, up to 20 s each; 24 grains per note |
 | Keyboard range | C2 – C7 on screen; full MIDI range via MIDI or Z/X |

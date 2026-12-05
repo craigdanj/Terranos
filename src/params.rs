@@ -138,7 +138,33 @@ pub struct ArpParams {
     pub latch: P,
     pub length: P,
     pub steps: Vec<StepParams>,
+    /// Scale (index into `ARP_SCALES`, 0 = off) and its root (0 = C).
+    pub scale: P,
+    pub root: P,
+    /// Chord memory: each key plays the stored chord, built on that key.
+    pub chord_mem: P,
+    /// The stored chord as a bit mask of semitones above the key (bits 0–23).
+    pub chord: P,
 }
+
+/// Scales for the arp: name and the semitones in it (bit n = n semitones above the root).
+pub const ARP_SCALES: [(&str, u16); 12] = [
+    ("OFF", 0xFFF),
+    ("MAJOR", 0b1010_1011_0101),
+    ("MINOR", 0b0101_1010_1101),
+    ("DORIAN", 0b0110_1010_1101),
+    ("PHRYGIAN", 0b0101_1010_1011),
+    ("LYDIAN", 0b1010_1101_0101),
+    ("MIXOLYDIAN", 0b0110_1011_0101),
+    ("HARM MINOR", 0b1001_1010_1101),
+    ("MAJ PENTA", 0b0010_1001_0101),
+    ("MIN PENTA", 0b0100_1010_1001),
+    ("BLUES", 0b0100_1110_1001),
+    ("WHOLE TONE", 0b0101_0101_0101),
+];
+pub const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+/// Default chord memory: a major triad.
+pub const DEFAULT_CHORD: u32 = 0b1001_0001;
 
 pub const NFX: usize = 8;
 pub const FX_NAMES: [&str; NFX] = ["DRIVE", "CHORUS", "PHASER", "DELAY", "REVERB", "EQ", "COMP", "FILTER"];
@@ -564,7 +590,17 @@ impl Params {
         let bpm = p(a, "clock.bpm", "Tempo", 40.0, 240.0, 120.0, "bpm")?;
         let delay_sync = p(a, "fx.delay.sync", "Delay sync", 0.0, 1.0, 0.0, "")?;
         let delay_div = p(a, "fx.delay.div", "Delay division", 0.0, 15.0, 10.0, "")?;
+        let arp_extra = (
+            p(a, "arp.scale", "Arp scale", 0.0, (ARP_SCALES.len() - 1) as f32, 0.0, "")?,
+            p(a, "arp.root", "Arp scale root", 0.0, 11.0, 0.0, "")?,
+            p(a, "arp.chord_mem", "Chord memory", 0.0, 1.0, 0.0, "")?,
+            p(a, "arp.chord", "Stored chord", 1.0, 16_777_215.0, DEFAULT_CHORD as f32, "")?,
+        );
         let arp = ArpParams {
+            scale: arp_extra.0,
+            root: arp_extra.1,
+            chord_mem: arp_extra.2,
+            chord: arp_extra.3,
             on: p(a, "arp.on", "Arp", 0.0, 1.0, 0.0, "")?,
             mode: p(a, "arp.mode", "Arp mode", 0.0, 5.0, 0.0, "")?,
             rate: p(a, "arp.rate", "Arp rate", 0.0, 15.0, 12.0, "")?,

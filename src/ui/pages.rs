@@ -851,6 +851,31 @@ pub fn arp_page(app: &mut App, ui: &mut Ui) {
                 });
                 ui.label(egui::RichText::new("Hold a chord: the arp plays its notes in time. Modes run across OCTAVES; CHORD plays them all together.").small().weak());
             });
+        Module::new("KEY & CHORD").show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+            let mut sc = idx(&ap.scale).min(ARP_SCALES.len() - 1);
+            let names: Vec<&str> = ARP_SCALES.iter().map(|s| s.0).collect();
+            ui.horizontal(|ui| {
+                if ui.add(Selector::new(&mut sc, &names).caption("SCALE").tint(accent).size(Vec2::new(150.0, 62.0))).on_hover_text("Keep the arp in key: notes outside the scale move to the nearest scale note, and step transposes count scale degrees").changed() {
+                    let _ = ap.scale.set(sc as f32);
+                }
+                let mut r = idx(&ap.root).min(11);
+                if ui.add(Selector::new(&mut r, &NOTE_NAMES).caption("ROOT").tint(accent).size(Vec2::new(76.0, 62.0))).changed() {
+                    let _ = ap.root.set(r as f32);
+                }
+            });
+            ui.horizontal(|ui| {
+                switch(ui, &ap.chord_mem, accent).on_hover_text("Each key plays the stored chord built on it (with the arp on or off)");
+                crug::caption(ui, "CHORD MEMORY");
+                let learning = shared.chord_learning();
+                if ui.add(PillButton::new(if learning { "PLAY A CHORD…" } else { "LEARN" }).accent(accent)).on_hover_text("Click, then play a chord and let go: it becomes the stored chord").clicked() {
+                    shared.start_chord_learn(!learning);
+                }
+            });
+            let mask = ap.chord.get().round().max(1.0) as u32;
+            let names: Vec<&str> = (0..24).filter(|b| mask >> b & 1 == 1).map(|b| NOTE_NAMES[b % 12]).collect();
+            ui.label(egui::RichText::new(format!("Chord on C: {}", names.join(" "))).small().weak());
+        });
         let w = ui.available_width();
         Module::new("CLOCK").min_size(Vec2::new(w, 0.0)).show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
@@ -885,6 +910,15 @@ pub fn arp_page(app: &mut App, ui: &mut Ui) {
     let gap = 12.0;
     Module::new("PATTERN")
         .header(|ui| {
+            if ui.add(PillButton::new("RANDOMISE").accent(accent)).on_hover_text("A new random pattern: rests, accents and transposes (in scale degrees when a scale is set)").clicked() {
+                let seed = (ui.input(|i| i.time) * 1e6) as u32 ^ 0x9E37_79B9;
+                let pat = crate::dsp::arp::random_pattern(seed, idx(&ap.scale) > 0);
+                for (st, (on, vel, tr)) in ap.steps.iter().zip(pat) {
+                    let _ = st.on.set(on as u8 as f32);
+                    let _ = st.vel.set(vel);
+                    let _ = st.trans.set(tr as f32);
+                }
+            }
             if ui.add(PillButton::new("RESET").accent(accent)).on_hover_text("All steps on, full velocity, no transpose").clicked() {
                 for st in &ap.steps {
                     let _ = st.on.set(1.0);
@@ -924,12 +958,13 @@ pub fn arp_page(app: &mut App, ui: &mut Ui) {
                 row_label(ui, "TRANSPOSE", 24.0);
                 for st in &ap.steps {
                     let mut t = st.trans.get();
-                    if ui.add(NumberBox::new(&mut t, -12.0..=12.0).decimals(0).unit("st").width(cell.x)).changed() {
+                    let unit = if idx(&ap.scale) > 0 { "deg" } else { "st" };
+                    if ui.add(NumberBox::new(&mut t, -12.0..=12.0).decimals(0).unit(unit).width(cell.x)).changed() {
                         let _ = st.trans.set(t.round());
                     }
                 }
             });
-            ui.label(egui::RichText::new("Click a pad to rest a step · drag the bars to set velocity · drag a number for its transpose (±12) · STEPS sets the pattern length").small().weak());
+            ui.label(egui::RichText::new("Click a pad to rest a step · drag the bars to set velocity · drag a number for its transpose (±12 semitones, or scale degrees with a scale) · STEPS sets the pattern length").small().weak());
         });
     keys_module(app, ui);
 }

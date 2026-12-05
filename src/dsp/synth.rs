@@ -419,6 +419,13 @@ pub struct TerranosSynth {
     ch_press: [f32; 16],
     ch_slide: [f32; 16],
     sustain: bool,
+    /// Chord memory learning: keys pressed so far, and how many are down.
+    learn: [u8; 24],
+    learn_n: usize,
+    keys_down: usize,
+    /// Chord each key started with chord memory (0 = a plain note), so its
+    /// release matches even if the chord changes while it's held.
+    key_chord: [u32; 128],
     held: [u8; 16],
     held_n: usize,
     free_lfo: [f32; 2],
@@ -454,6 +461,10 @@ impl TerranosSynth {
             ch_press: [0.0; 16],
             ch_slide: [0.0; 16],
             sustain: false,
+            learn: [0; 24],
+            learn_n: 0,
+            keys_down: 0,
+            key_chord: [0; 128],
             held: [0; 16],
             held_n: 0,
             free_lfo: [0.0; 2],
@@ -728,15 +739,57 @@ impl TerranosSynth {
     }
 
     fn key_on(&mut self, note: u8, vel: u8, chan: u8) {
+        self.keys_down += 1;
+        if self.shared.chord_learning() {
+            // learning a chord: collect the keys, play them as they are
+            if self.learn_n < self.learn.len() && !self.learn[..self.learn_n].contains(&note) {
+                self.learn[self.learn_n] = note;
+                self.learn_n += 1;
+            }
+            self.note_on(note, chan, vel);
+            return;
+        }
         if self.cfg.arp.on {
             let cfg = self.cfg.arp;
             self.arp.key_on(note, vel, &cfg, self.host_running);
+        } else if let Some(mask) = self.cfg.arp.chord {
+            self.key_chord[note as usize & 127] = mask;
+            let mut t = [0i32; 24];
+            let n = super::arp::chord_notes(note, mask, &mut t);
+            for &x in &t[..n] {
+                self.note_on(x as u8, chan, vel);
+            }
         } else {
             self.note_on(note, chan, vel);
         }
     }
 
     fn key_off(&mut self, note: u8, chan: u8) {
+        self.keys_down = self.keys_down.saturating_sub(1);
+        if self.shared.chord_learning() {
+            self.note_off(note, chan);
+            if self.keys_down == 0 && self.learn_n > 0 {
+                // the whole chord was let go: store it and switch chord memory on
+                if let Some(m) = super::arp::chord_mask(&self.learn[..self.learn_n]) {
+                    let _ = self.params.arp.chord.set(m as f32);
+                    let _ = self.params.arp.chord_mem.set(1.0);
+                }
+                self.learn_n = 0;
+                self.shared.start_chord_learn(false);
+            }
+            return;
+        }
+        if !self.cfg.arp.on {
+            let mask = std::mem::take(&mut self.key_chord[note as usize & 127]);
+            if mask != 0 {
+                let mut t = [0i32; 24];
+                let n = super::arp::chord_notes(note, mask, &mut t);
+                for &x in &t[..n] {
+                    self.note_off(x as u8, chan);
+                }
+                return;
+            }
+        }
         if self.cfg.arp.on {
             let cfg = self.cfg.arp;
             self.arp.key_off(note, &cfg);

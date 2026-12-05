@@ -5,7 +5,7 @@
 //! odd ones in pairs. Each step can be switched off (a rest), scaled in velocity
 //! and transposed. Everything is fixed-size: no allocation on the audio thread.
 
-use crate::params::{ArpParams, DIVS};
+use crate::params::{ArpParams, ARP_SCALES, DIVS};
 
 const MAX_KEYS: usize = 32;
 const MAX_OUT: usize = 16;
@@ -23,6 +23,94 @@ pub struct ArpCfg {
     pub step_on: [bool; 16],
     pub step_vel: [f32; 16],
     pub step_trans: [i8; 16],
+    /// Scale as a 12-bit mask (bit n = root + n semitones); 0xFFF = off.
+    pub scale: u16,
+    pub root: u8,
+    /// Chord memory: keys expand to this chord (bit n = n semitones up).
+    pub chord: Option<u32>,
+}
+
+/// Snap `note` to the scale: the nearest scale note, the lower one on a tie.
+pub fn quantize(note: i32, scale: u16, root: u8) -> i32 {
+    if scale & 0xFFF == 0xFFF || scale == 0 {
+        return note;
+    }
+    let ok = |n: i32| scale >> ((n - root as i32).rem_euclid(12)) & 1 == 1;
+    for d in 0..=6 {
+        if ok(note - d) {
+            return note - d;
+        }
+        if ok(note + d) {
+            return note + d;
+        }
+    }
+    note
+}
+
+/// Move `note` (already in the scale) by `steps` scale degrees.
+pub fn degrees(note: i32, steps: i32, scale: u16, root: u8) -> i32 {
+    if scale & 0xFFF == 0xFFF || scale == 0 {
+        return note + steps;
+    }
+    let ok = |n: i32| scale >> ((n - root as i32).rem_euclid(12)) & 1 == 1;
+    let mut n = note;
+    let dir = steps.signum();
+    for _ in 0..steps.abs() {
+        n += dir;
+        while !ok(n) {
+            n += dir;
+        }
+    }
+    n
+}
+
+/// The notes of `mask` built on `key`, low to high (at most 24).
+pub fn chord_notes(key: u8, mask: u32, out: &mut [i32; 24]) -> usize {
+    let mut n = 0;
+    for b in 0..24 {
+        if mask >> b & 1 == 1 && (key as i32 + b) <= 127 {
+            out[n] = key as i32 + b;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        out[0] = key as i32;
+        n = 1;
+    }
+    n
+}
+
+/// The chord mask of `notes` relative to the lowest (spread over two octaves).
+pub fn chord_mask(notes: &[u8]) -> Option<u32> {
+    let lo = *notes.iter().min()?;
+    Some(notes.iter().filter(|n| **n - lo < 24).fold(0u32, |m, n| m | 1 << (n - lo)))
+}
+
+/// A random but musical step pattern: (on, velocity, transpose) per step.
+/// Step 1 always plays; accents fall on the beat more often; transposes are
+/// octaves, fifths and fourths (or scale degrees when a scale is set).
+pub fn random_pattern(seed: u32, in_scale: bool) -> [(bool, f32, i32); 16] {
+    let mut x = seed | 1;
+    let mut rnd = || {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    };
+    std::array::from_fn(|i| {
+        let on = i == 0 || rnd() < if i % 4 == 0 { 0.92 } else { 0.72 };
+        let accent = if i % 4 == 0 { 0.85 } else { 0.45 };
+        let vel = (accent + rnd() * 0.3).clamp(0.3, 1.0);
+        let r = rnd();
+        let trans = if r < 0.62 {
+            0
+        } else if in_scale {
+            [2, 4, -3, 7, 1, -2][((r - 0.62) / 0.38 * 6.0).min(5.0) as usize]
+        } else {
+            [12, 7, -12, 5, 12, -5][((r - 0.62) / 0.38 * 6.0).min(5.0) as usize]
+        };
+        (on, vel, trans)
+    })
 }
 
 impl ArpCfg {
@@ -36,6 +124,9 @@ impl ArpCfg {
             swing: p.swing.get().clamp(0.0, 1.0) as f64 * 0.5,
             latch: p.latch.get() > 0.5,
             length: p.length.get().round().clamp(1.0, 16.0) as usize,
+            scale: ARP_SCALES[(p.scale.get().round().max(0.0) as usize).min(ARP_SCALES.len() - 1)].1,
+            root: p.root.get().round().clamp(0.0, 11.0) as u8,
+            chord: (p.chord_mem.get() > 0.5).then(|| (p.chord.get().round().max(1.0) as u32) & 0xFF_FFFF),
             ..Default::default()
         };
         for (i, s) in p.steps.iter().enumerate().take(16) {
@@ -244,8 +335,10 @@ impl Arp {
         }
         let trans = cfg.step_trans[step] as i32;
         let vscale = cfg.step_vel[step];
+        let (scale, root) = (cfg.scale, cfg.root);
         let mut emit = |note: i32, vel: u8, s: &mut Self| {
-            let n = (note + trans).clamp(0, 127) as u8;
+            // with a scale, transposes count scale degrees and every note stays in key
+            let n = degrees(quantize(note, scale, root), trans, scale, root).clamp(0, 127) as u8;
             let v = ((vel as f32 * vscale).round() as u8).max(1);
             if s.n_sounding < MAX_OUT && !s.sounding[..s.n_sounding].contains(&n) {
                 s.sounding[s.n_sounding] = n;
@@ -256,9 +349,9 @@ impl Arp {
         if cfg.mode == 5 {
             // CHORD: every held key, one octave per step
             let oct = (self.counter % cfg.octaves as u64) as i32 * 12;
-            for i in 0..self.n_keys {
-                let (n, v) = self.keys[i];
-                emit(n as i32 + oct, v, self);
+            let (pool, n) = self.pool(cfg);
+            for &(note, v) in &pool[..n] {
+                emit(note as i32 + oct, v, self);
             }
         } else if let Some((n, v)) = self.pick(cfg) {
             emit(n, v, self);
@@ -271,16 +364,35 @@ impl Arp {
         };
     }
 
+    /// Notes the arp chooses from: the held keys, or with chord memory each
+    /// key's stored chord (in press order, chord tones low to high).
+    fn pool(&self, cfg: &ArpCfg) -> ([(u8, u8); MAX_KEYS], usize) {
+        let mut out = [(0u8, 0u8); MAX_KEYS];
+        let Some(mask) = cfg.chord else {
+            out[..self.n_keys].copy_from_slice(&self.keys[..self.n_keys]);
+            return (out, self.n_keys);
+        };
+        let mut n = 0;
+        let mut tones = [0i32; 24];
+        for &(key, vel) in &self.keys[..self.n_keys] {
+            let k = chord_notes(key, mask, &mut tones);
+            for &t in &tones[..k] {
+                if n < MAX_KEYS && !out[..n].iter().any(|o| o.0 as i32 == t) {
+                    out[n] = (t as u8, vel);
+                    n += 1;
+                }
+            }
+        }
+        (out, n)
+    }
+
     /// The note for the current counter value, by mode.
     fn pick(&mut self, cfg: &ArpCfg) -> Option<(i32, u8)> {
-        let n = self.n_keys;
+        let (mut sorted, n) = self.pool(cfg);
         if n == 0 {
             return None;
         }
         let total = n * cfg.octaves;
-        // sorted by pitch (ORDER keeps press order)
-        let mut sorted = [(0u8, 0u8); MAX_KEYS];
-        sorted[..n].copy_from_slice(&self.keys[..n]);
         if cfg.mode != 4 {
             sorted[..n].sort_unstable_by_key(|k| k.0);
         }
@@ -315,6 +427,7 @@ impl Arp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const DEFAULT_TRIAD: u32 = crate::params::DEFAULT_CHORD;
 
     fn cfg(mode: usize) -> ArpCfg {
         ArpCfg {
@@ -329,7 +442,75 @@ mod tests {
             step_on: [true; 16],
             step_vel: [1.0; 16],
             step_trans: [0; 16],
+            scale: 0xFFF,
+            root: 0,
+            chord: None,
         }
+    }
+
+    #[test]
+    fn scale_helpers() {
+        let maj = crate::params::ARP_SCALES[1].1;
+        // C major: C# snaps down to C, D# to D, F# to F; in key stays put
+        assert_eq!(quantize(61, maj, 0), 60);
+        assert_eq!(quantize(63, maj, 0), 62);
+        assert_eq!(quantize(66, maj, 0), 65);
+        assert_eq!(quantize(64, maj, 0), 64);
+        // D major (root 2): F (65) → E (64)? tie between E and F#: lower wins
+        assert_eq!(quantize(65, maj, 2), 64);
+        // degrees: C + 2 = E, E + 2 = G, C − 1 = B, B + 1 = C
+        assert_eq!(degrees(60, 2, maj, 0), 64);
+        assert_eq!(degrees(64, 2, maj, 0), 67);
+        assert_eq!(degrees(60, -1, maj, 0), 59);
+        assert_eq!(degrees(71, 1, maj, 0), 72);
+        assert_eq!(degrees(60, 7, maj, 0), 72);
+        // OFF passes through
+        assert_eq!(quantize(61, 0xFFF, 0), 61);
+        assert_eq!(degrees(61, 3, 0xFFF, 0), 64);
+    }
+
+    #[test]
+    fn scale_keeps_the_pattern_in_key() {
+        let mut c = cfg(0);
+        c.scale = crate::params::ARP_SCALES[2].1; // A minor
+        c.root = 9;
+        c.step_trans[1] = 2; // two degrees up
+        let mut arp = Arp::default();
+        arp.key_on(57, 100, &c, false); // A
+        arp.key_on(61, 100, &c, false); // C# — not in A minor
+        let got = ons(&run(&mut arp, &c, 1.0));
+        // step 0: A; step 1: C# → C, then two degrees → E; step 2: A; step 3: C
+        assert_eq!(got, vec![57, 64, 57, 60]);
+    }
+
+    #[test]
+    fn chord_memory_expands_each_key() {
+        let mut c = cfg(5); // CHORD mode
+        c.chord = chord_mask(&[48, 52, 55, 59]); // Cmaj7 shape
+        let mut arp = Arp::default();
+        arp.key_on(50, 100, &c, false); // D
+        let got = ons(&run(&mut arp, &c, 0.25));
+        assert_eq!(got, vec![50, 54, 57, 61]);
+        // UP mode walks the chord tones
+        let mut c = cfg(0);
+        c.chord = Some(DEFAULT_TRIAD);
+        let mut arp = Arp::default();
+        arp.key_on(60, 100, &c, false);
+        assert_eq!(ons(&run(&mut arp, &c, 1.0)), vec![60, 64, 67, 60]);
+        assert_eq!(chord_mask(&[64, 67, 72]), Some(0b1_0000_1001));
+    }
+
+    #[test]
+    fn random_patterns_vary_and_stay_sane() {
+        let a = random_pattern(1, false);
+        let b = random_pattern(2, false);
+        assert_ne!(a, b);
+        for p in [a, b, random_pattern(99, true)] {
+            assert!(p[0].0);
+            assert!(p.iter().filter(|s| s.0).count() >= 6);
+            assert!(p.iter().all(|s| (0.3..=1.0).contains(&s.1) && (-12..=12).contains(&s.2)));
+        }
+        assert!(random_pattern(99, true).iter().all(|s| s.2.abs() <= 7));
     }
 
     /// Run the arp for `beats`, returning (beat, event) pairs.
