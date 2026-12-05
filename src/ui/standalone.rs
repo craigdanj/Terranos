@@ -7,7 +7,28 @@ use crate::dsp::shared::Shared;
 use crate::dsp::TapConsumer;
 use crate::params::Params;
 use crate::wavetables::Bank;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+
+/// Interface sizes offered in Audio & MIDI settings (0 = fit the window).
+const SCALES: [(f32, &str); 6] = [(0.0, "Fit window"), (0.75, "75%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%"), (2.0, "200%")];
+/// Steps for ⌘+ / ⌘−.
+const STEPS: [f32; 9] = [0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0];
+
+/// The chosen interface scale, shared by the settings window and the main
+/// window: 0.0 means "fit the window".
+#[derive(Clone, Default)]
+struct Scale(Arc<AtomicU32>);
+
+impl Scale {
+    fn get(&self) -> Option<f32> {
+        let v = f32::from_bits(self.0.load(Ordering::Relaxed));
+        (v > 0.0).then_some(v.clamp(super::MIN_SCALE, super::MAX_SCALE))
+    }
+    fn set(&self, v: Option<f32>) {
+        self.0.store(v.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+    }
+}
 
 pub struct Options {
     pub params: Arc<Params>,
@@ -32,6 +53,7 @@ struct DeviceHost {
     /// device is unplugged, so it's used again next time it's there.
     wanted_output: Option<String>,
     wanted_midi: Option<String>,
+    scale: Scale,
 }
 
 impl Host for DeviceHost {
@@ -133,6 +155,24 @@ impl Host for DeviceHost {
                 audio.panic();
             }
         });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Interface size");
+            let now = self.scale.get();
+            for (v, name) in SCALES {
+                let want = (v > 0.0).then_some(v);
+                let on = match (now, want) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => (a - b).abs() < 0.01,
+                    _ => false,
+                };
+                if ui.selectable_label(on, name).clicked() {
+                    self.scale.set(want);
+                }
+            }
+        })
+        .response
+        .on_hover_text("Fit window: everything scales as you resize the window. A percentage keeps that size and resizes the window to match. Shortcuts: ⌘+ / ⌘− (Ctrl on Windows and Linux) to step, ⌘0 to fit");
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(
@@ -155,6 +195,12 @@ struct Window {
     dirty_since: Option<f64>,
     /// For saving on exit.
     ctx: Option<egui::Context>,
+    scale: Scale,
+    /// The scale last applied, to notice a new choice.
+    applied: Option<Option<f32>>,
+    /// A fixed scale whose window size is still to be set (once the new
+    /// scale is in effect, since window sizes are given in scaled points).
+    resize_to: Option<f32>,
 }
 
 pub fn run(o: Options) -> Result<(), Box<dyn std::error::Error>> {
@@ -191,16 +237,20 @@ pub fn run(o: Options) -> Result<(), Box<dyn std::error::Error>> {
         Some(i) => midi_ports.get(i).cloned(),
         None => saved.midi_input.clone(),
     };
-    let host = DeviceHost { audio, devices, midi_ports, wanted_output, wanted_midi };
+    let scale = Scale::default();
+    scale.set(saved.ui_scale.filter(|_| remember));
+    let host = DeviceHost { audio, devices, midi_ports, wanted_output, wanted_midi, scale: scale.clone() };
     let mut app = App::new(o.params, o.bank, shared, Box::new(host), preset.as_deref(), true, o.page.as_deref());
     app.message = notes.join("; ");
     app.demo = o.demo;
-    let size = saved.window.filter(|_| remember).map(|[w, h]| [w.max(1280.0), h.max(860.0)]).unwrap_or([super::WIDTH, super::HEIGHT]);
-    let win = Window { app, screenshot: o.screenshot, remember, saved, dirty_since: None, ctx: None };
+    let min = [super::WIDTH * super::MIN_SCALE, super::HEIGHT * super::MIN_SCALE];
+    let size = saved.window.filter(|_| remember).map(|[w, h]| [w.max(min[0]), h.max(min[1])]).unwrap_or([super::WIDTH, super::HEIGHT]);
+    let win = Window { app, screenshot: o.screenshot, remember, saved, dirty_since: None, ctx: None, scale, applied: None, resize_to: None };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(size)
-            .with_min_inner_size([1280.0, 860.0])
+            .with_min_inner_size(min)
+            .with_resizable(true)
             .with_title("Terranos")
             .with_drag_and_drop(true),
         ..Default::default()
@@ -210,6 +260,8 @@ pub fn run(o: Options) -> Result<(), Box<dyn std::error::Error>> {
         options,
         Box::new(|cc| {
             install_theme(&cc.egui_ctx);
+            // Terranos handles ⌘+ / ⌘− / ⌘0 itself (see Window::scale_ui)
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             Ok(Box::new(win))
         }),
     )?;
@@ -220,13 +272,16 @@ impl Window {
     /// The settings as they are right now.
     fn current(&self, ctx: &egui::Context) -> Settings {
         let (output, midi_input) = self.app.host.device_names();
-        let window = ctx.input(|i| i.viewport().inner_rect).map(|r| [r.width().round(), r.height().round()]).or(self.saved.window);
+        // the window's size in screen points (egui's own points shrink and grow with the interface scale)
+        let size = ctx.viewport_rect().size() * ctx.zoom_factor();
+        let window = (size.x > 0.0).then(|| [size.x.round(), size.y.round()]).or(self.saved.window);
         Settings {
             output,
             midi_input,
             preset: Some(self.app.preset_name().to_string()).filter(|p| !p.is_empty()),
             window,
             midi_map: crate::presets::export_midi_map(&self.app.params, &self.app.shared),
+            ui_scale: self.scale.get(),
         }
     }
 
@@ -252,6 +307,51 @@ impl Window {
     }
 }
 
+impl Window {
+    /// Size the interface: fit the window, or keep a fixed scale and size
+    /// the window to it.
+    fn scale_ui(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        // ⌘+ / ⌘− step through fixed sizes, ⌘0 goes back to fitting the window
+        let (bigger, smaller, fit) = ctx.input_mut(|i| {
+            (
+                i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Equals)) || i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus)),
+                i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Minus)),
+                i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0)),
+            )
+        });
+        let zoom = ctx.zoom_factor();
+        if fit {
+            self.scale.set(None);
+        } else if bigger || smaller {
+            let cur = self.scale.get().unwrap_or(zoom);
+            let next = if bigger { STEPS.iter().copied().find(|s| *s > cur + 0.01).unwrap_or(STEPS[STEPS.len() - 1]) } else { STEPS.iter().rev().copied().find(|s| *s < cur - 0.01).unwrap_or(STEPS[0]) };
+            self.scale.set(Some(next));
+        }
+        let want = self.scale.get();
+        let native = ctx.viewport_rect().size() * zoom;
+        if self.applied != Some(want) {
+            // a new fixed size: resize the window to fit it exactly
+            if let Some(s) = want {
+                self.resize_to = Some(s);
+                self.app.message = format!("Interface size {:.0}%", s * 100.0);
+            } else if self.applied.is_some() {
+                self.app.message = "Interface fits the window".into();
+            }
+            self.applied = Some(want);
+        }
+        let z = want.unwrap_or_else(|| super::fit_scale(native));
+        if native.x > 0.0 && (z - zoom).abs() > 0.002 {
+            ctx.set_zoom_factor(z);
+        } else if let Some(s) = self.resize_to.take() {
+            // the scale is now `s`, so WIDTH × HEIGHT points are exactly the layout
+            if (s - zoom).abs() <= 0.002 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(super::WIDTH, super::HEIGHT)));
+            }
+        }
+    }
+}
+
 impl eframe::App for Window {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some(ctx) = self.ctx.clone() {
@@ -260,8 +360,9 @@ impl eframe::App for Window {
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.app.show(root);
         let ctx = root.ctx().clone();
+        self.scale_ui(&ctx);
+        self.app.show(root);
         self.remember(&ctx, false);
         self.ctx = Some(ctx);
         if let Some(path) = &self.screenshot {

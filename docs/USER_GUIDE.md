@@ -1283,6 +1283,31 @@ In the desktop app, click **⚙** in the top-right corner.
 | **Restart audio** | Reopen the current output (for example after waking from sleep) |
 | **Refresh devices** | Re-scan for newly connected audio or MIDI devices |
 | **Panic (all notes off)** | Silence stuck notes |
+| **Interface size** | **Fit window** (the default), **75%**, **100%**, **125%**, **150%** or **200%** (see below) |
+
+### Window size and interface size
+
+The desktop window can be resized freely, down to half its standard size
+(720 × 480).
+
+* **Fit window** (default): drag the window's edges and the whole interface
+  scales to fit, so nothing is ever cut off or hidden behind a scroll bar.
+  If the window's shape differs from the interface's (3 : 2), the interface
+  is centred with a border on two sides.
+* **A percentage**: the interface stays at that size and the window is sized
+  to match it exactly (100% is 1440 × 960 points). Useful on large or
+  high-resolution screens, or to keep Terranos small beside your DAW.
+
+Keyboard shortcuts (⌘ on macOS, Ctrl on Windows and Linux):
+
+| Keys | Does |
+|---|---|
+| **⌘ +** (or **⌘ =**) | One size larger: 50, 62.5, 75, 87.5, 100, 125, 150, 175, 200% |
+| **⌘ −** | One size smaller |
+| **⌘ 0** | Back to **Fit window** |
+
+The plugin has its own **Interface size** setting (section 14), because its
+window size is agreed with the host.
 
 ### Remembered between launches
 
@@ -1291,8 +1316,9 @@ The desktop app remembers:
 | What | Notes |
 |---|---|
 | **Audio output** and **MIDI input** | By name, so they're found again even if their numbers change. If one isn't connected, Terranos uses the system default (or no MIDI) and keeps your choice for next time it's plugged in |
+| **Favourites** | In `~/.terranos/favourites.json`, shared with the plugin |
 | **Last preset** | The preset you last loaded or saved opens at start-up (edits you didn't save aren't kept) |
-| **Window size** | |
+| **Window size** and **interface size** | A fixed interface size reopens at that size; with Fit window the window reopens at the size you left it |
 | **MIDI-learn links** | |
 
 They're saved to **`~/.terranos/settings.json`** a moment after you change

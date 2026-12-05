@@ -36,8 +36,13 @@ Play with the on-screen keyboard, a MIDI controller, or the computer keyboard
 audio-device and MIDI-input settings. If no output can be opened, Terranos runs
 in **preview mode**: everything works, including the meters and the live
 modulation display, but the audio is discarded. The app remembers your audio
-output, MIDI input, last preset, window size and MIDI-learn links in
-`~/.terranos/settings.json`.
+output, MIDI input, last preset, window size, interface size and MIDI-learn
+links in `~/.terranos/settings.json`.
+
+The window is freely resizable: by default the interface scales to fit it
+(centred if the shape differs), or pick a fixed size (75–200%) in ⚙ →
+**Interface size**. ⌘+ / ⌘− step through sizes and ⌘0 returns to fitting the
+window (Ctrl on Windows and Linux).
 
 ## Sound engine
 
