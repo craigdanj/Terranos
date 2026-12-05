@@ -145,6 +145,26 @@ pub fn install_theme(ctx: &egui::Context) {
 }
 
 /// Load the factory bank plus every imported table in the user folder.
+/// Width and height of the page area inside the window's margins.
+const BODY: Vec2 = Vec2::new(WIDTH - 44.0, HEIGHT - 26.0);
+
+/// The page area, centred in `full` when the window has room to spare.
+pub fn content_rect(full: egui::Rect) -> egui::Rect {
+    let w = BODY.x.min(full.width());
+    let h = full.height().max(0.0);
+    let top = full.top() + ((full.height() - BODY.y) * 0.5).max(0.0);
+    egui::Rect::from_min_size(egui::pos2(full.center().x - w * 0.5, top), Vec2::new(w, h - (top - full.top())))
+}
+
+/// Interface scale that fits the whole layout in a window of `size` (points).
+pub fn fit_scale(size: Vec2) -> f32 {
+    (size.x / WIDTH).min(size.y / HEIGHT).clamp(MIN_SCALE, MAX_SCALE)
+}
+
+/// Smallest and largest interface scale.
+pub const MIN_SCALE: f32 = 0.5;
+pub const MAX_SCALE: f32 = 2.5;
+
 /// "C4"-style name of a MIDI note.
 pub fn note_name(n: f32) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -876,19 +896,25 @@ impl App {
                     }),
             )
             .show(root, |ui| {
-                self.top_bar(ui);
-                ui.add_space(10.0);
-                match self.page {
-                    1 => pages::mod_page(self, ui),
-                    2 => pages::arp_page(self, ui),
-                    3 => pages::fx_page(self, ui),
-                    _ => pages::synth_page(self, ui),
-                }
-                if !self.message.is_empty() {
-                    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        ui.label(egui::RichText::new(&self.message).weak().small());
-                    });
-                }
+                // The layout is designed for WIDTH × HEIGHT. When the window
+                // has a different shape than that, keep it centred.
+                let full = ui.max_rect();
+                let body = content_rect(full);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                    self.top_bar(ui);
+                    ui.add_space(10.0);
+                    match self.page {
+                        1 => pages::mod_page(self, ui),
+                        2 => pages::arp_page(self, ui),
+                        3 => pages::fx_page(self, ui),
+                        _ => pages::synth_page(self, ui),
+                    }
+                    if !self.message.is_empty() {
+                        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                            ui.label(egui::RichText::new(&self.message).weak().small());
+                        });
+                    }
+                });
             });
         self.windows(&ctx);
         if let Some(mut ed) = self.wt_editor.take() {
@@ -907,5 +933,30 @@ impl App {
         let (time, busy) = ctx.input(|i| (i.time, i.pointer.any_down()));
         self.history.track(&self.params, time, busy);
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn interface_scale_fits_and_centres() {
+        assert_eq!(fit_scale(Vec2::new(WIDTH, HEIGHT)), 1.0);
+        assert_eq!(fit_scale(Vec2::new(WIDTH * 2.0, HEIGHT)), 1.0, "height limits");
+        assert!((fit_scale(Vec2::new(720.0, 2000.0)) - 0.5).abs() < 1e-6, "width limits");
+        assert_eq!(fit_scale(Vec2::new(100.0, 100.0)), MIN_SCALE);
+        assert_eq!(fit_scale(Vec2::new(10_000.0, 10_000.0)), MAX_SCALE);
+        // the exact size: the page fills it
+        let full = egui::Rect::from_min_size(egui::pos2(22.0, 14.0), BODY);
+        assert_eq!(content_rect(full), full);
+        // a wider window: centred horizontally
+        let wide = egui::Rect::from_min_size(egui::pos2(22.0, 14.0), BODY + Vec2::new(200.0, 0.0));
+        let r = content_rect(wide);
+        assert_eq!((r.left(), r.width(), r.top()), (122.0, BODY.x, 14.0));
+        // a taller one: centred vertically
+        let tall = egui::Rect::from_min_size(egui::pos2(22.0, 14.0), BODY + Vec2::new(0.0, 100.0));
+        let r = content_rect(tall);
+        assert_eq!((r.top(), r.height()), (64.0, BODY.y + 50.0));
     }
 }

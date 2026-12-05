@@ -1,5 +1,6 @@
 //! Desktop-app settings remembered between launches, in `~/.terranos/settings.json`:
-//! audio output, MIDI input, last preset, window size and MIDI-learn links.
+//! audio output, MIDI input, last preset, window size, interface size and
+//! MIDI-learn links.
 //!
 //! Devices are stored by name, not number, because numbers change when devices
 //! are plugged in or out. Command-line options override what's saved.
@@ -23,6 +24,10 @@ pub struct Settings {
     pub window: Option<[f32; 2]>,
     #[serde(default)]
     pub midi_map: Vec<MidiMapEntry>,
+    /// Interface size: `None` fits the layout to the window; a number is a
+    /// fixed scale (1.0 = 100%).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_scale: Option<f32>,
 }
 
 pub fn path() -> PathBuf {
@@ -61,16 +66,18 @@ mod tests {
         let p = dir.join("settings.json");
         let s = Settings {
             output: Some("MacBook Pro Speakers".into()),
-            midi_input: Some("Arturia KeyStep".into()),
+            midi_input: Some("USB MIDI Keyboard".into()),
             preset: Some("Prism Pad".into()),
             window: Some([1500.0, 980.0]),
             midi_map: vec![MidiMapEntry { cc: 74, param: "f1.cutoff".into(), log: true }],
+            ui_scale: Some(1.25),
         };
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p), s);
         // missing fields and junk files fall back to defaults
         std::fs::write(&p, r#"{"preset":"Init"}"#).unwrap();
         assert_eq!(Settings::load_from(&p).preset.as_deref(), Some("Init"));
+        assert_eq!(Settings::load_from(&p).ui_scale, None, "no scale saved = fit the window");
         std::fs::write(&p, "not json").unwrap();
         assert_eq!(Settings::load_from(&p), Settings::default());
         assert_eq!(find(&["A".into(), "B".into()], &Some("B".into())), Some(1));
