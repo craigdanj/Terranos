@@ -1,7 +1,11 @@
 //! Stereo ping-pong delay with a damped feedback path.
 //!
-//! (Terranos ships its own delay: Soniclaw's `AutomatedEffect` delay can index one
-//! past its buffer when the read position rounds up to the buffer length.)
+//! Terranos uses its own delay rather than Soniclaw's `AutomatedEffect` delay
+//! for its extra controls: tempo sync, ping-pong spread and a tone control in
+//! the feedback path, plus modulation through the effects rack. (It was first
+//! written to avoid a Soniclaw bug, an out-of-range read when the read position
+//! rounded up to the buffer length; that is fixed in Soniclaw now, and the
+//! tests below guard both delays against it.)
 
 use super::shared::Shared;
 use crate::params::{div_seconds, P};
@@ -134,6 +138,43 @@ impl AudioProcessor for PingPong {
             f[0] = inl * (1.0 - mix * 0.5) + wet[0] * mix;
             if ch > 1 {
                 f[1] = inr * (1.0 - mix * 0.5) + wet[1] * mix;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soniclaw::core::{Parameter, ParameterInfo, Transport};
+
+    fn p(v: f32, min: f32, max: f32) -> P {
+        Arc::new(Parameter::new(ParameterInfo { id: "t", name: "t", min, max, default: v, unit: "" }).unwrap())
+    }
+
+    /// Delays a hair longer than a whole number of samples put the read
+    /// position a tiny bit behind the write cursor, where it wraps to the end
+    /// of the buffer. Neither delay may read outside its buffer there.
+    #[test]
+    fn delays_survive_reads_that_wrap_to_the_buffer_end() {
+        let ctx = ProcessContext { events: &[], transport: Transport::default() };
+        for sr in [44_100.0, 48_000.0, 96_000.0] {
+            for ms in [1.0f32, 2.0, 5.0, 10.0, 250.0] {
+                let ms = f32::from_bits(ms.to_bits() + 1);
+                // Terranos's ping-pong delay
+                let mut d = PingPong::new(p(ms, 1.0, 2000.0), p(0.5, 0.0, 0.95), p(0.5, 0.0, 1.0), p(0.5, 0.0, 1.0), p(1.0, 0.0, 1.0), p(0.0, 0.0, 1.0), p(0.0, 0.0, 15.0), Arc::new(Shared::default()));
+                d.prepare(ProcessSpec { sample_rate: sr, max_block_frames: 256, channels: 2 }).unwrap();
+                // Soniclaw's built-in delay (panicked here before Soniclaw's fix)
+                let mut s = soniclaw::dsp::AutomatedEffect::new(soniclaw::dsp::EffectKind::Delay, "t").unwrap();
+                s.parameters()[0].set(ms).unwrap();
+                s.prepare(ProcessSpec { sample_rate: sr, max_block_frames: 256, channels: 2 }).unwrap();
+                let mut a = vec![0.25f32; 512];
+                let mut b = a.clone();
+                for _ in 0..16 {
+                    d.process(&mut AudioBuffer::new(&mut a, 2).unwrap(), &ctx);
+                    s.process(&mut AudioBuffer::new(&mut b, 2).unwrap(), &ctx);
+                }
+                assert!(a.iter().chain(&b).all(|x| x.is_finite()), "{sr} Hz {ms} ms");
             }
         }
     }
