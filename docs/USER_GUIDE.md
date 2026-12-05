@@ -1071,7 +1071,7 @@ LFO set to 1/4 completes one cycle per beat.
 | **Favourites only** | Shows just your starred presets |
 | **☆ next to a name** | Adds that preset to your favourites (☆ turns solid), or removes it |
 
-The count above the list ("3 of 32 presets") shows how much the filters let
+The count above the list ("3 of 68 presets") shows how much the filters let
 through. Results stay grouped by category.
 
 **Favourites** are also set with the star next to the undo/redo buttons, for
@@ -1158,6 +1158,61 @@ changing. Tagged *ambient*.
 
 Search for *drone* or *ambient* in the preset browser, or click those tags,
 to see them together.
+
+### The preset library
+
+Thirty-six more sounds cover the everyday jobs in a track. They all follow
+the same rules, so they feel consistent under your hands:
+
+* **Velocity** always does something: level, brightness or both.
+* The **mod wheel** always adds a useful change for that sound (brightness,
+  growl, movement, detune, a second layer), so it's worth reaching for.
+* **Aftertouch** swells or brightens the sustained sounds.
+* The four **macros** keep their usual jobs (TONE, MORPH, WARP, WIDTH).
+* Levels are matched, so switching presets doesn't make you reach for the
+  volume.
+
+| Preset | Category | Character · *mod wheel* |
+|---|---|---|
+| Sub Foundation | Bass | Clean, solid sub with a quiet octave layer; legato glide · *brings in the octave* |
+| Reese Rumble | Bass | Detuned saw bass whose beating drifts slowly; ladder filter and soft drive · *opens the filter* |
+| Acid Squelch | Bass | Resonant ladder bass with a snappy filter envelope, slides between held notes · *more resonance* |
+| Growl Machine | Bass | Talking, sync-warped bass on a 1/4-triplet LFO, fold layer and drive · *more fold* |
+| FM Punch Bass | Bass | Tight FM attack over a sine sub, made for funk and house · *more FM bite* |
+| Rubber Bass | Bass | Bouncy pulse bass with a quick pitch blip at the start of each note · *pulse width* |
+| Silk Lead | Lead | Smooth, singing legato lead with delayed echoes · *brighter tone*; aftertouch opens the filter |
+| Neon Saw Lead | Lead | Bright, wide supersaw lead for trance and pop · *more detune* |
+| Vintage Mono Lead | Lead | Fat saw-and-square monosynth lead with glide · *opens the filter* |
+| Whistler | Lead | Pure, airy sine whistle with breath noise and vibrato · *sine to triangle*; aftertouch swells |
+| Screamer | Lead | Distorted, wave-folded rock lead · *more warp*; aftertouch moves the table |
+| Dream Electric | Keys | FM electric piano with auto-pan, chorus and phaser · *more bark* |
+| Felt Keys | Keys | Soft, intimate, piano-like keys that brighten with velocity · *brighter* |
+| Funk Clav | Keys | Percussive pulse clav, compressed and snappy · *thinner pulse* |
+| Music Box | Keys | Delicate FM bell with echoes · *more shimmer* |
+| Gospel Drawbars | Keys | Drawbar organ with a rotary-style wobble, chorus and a touch of drive · *more drawbars* |
+| Crystal Pluck | Pluck | Bright, glassy pop pluck with echoes · *table sweep* |
+| Kalimba | Pluck | Warm FM thumb-piano · *more metallic* |
+| Harp Glimmer | Pluck | The plucked-string sample with a shimmering harmonic layer · *brings in the shimmer* |
+| Marimba Wood | Pluck | Wooden mallet with a bright strike · *softer mallet* |
+| Dew Drops | Pluck | Water-drop sine blips with a pitch drop and echoes · *darker* |
+| Hollow Strings | Pad | Airy comb-filtered string pad · *second layer moves* |
+| Warm Blanket | Pad | Lush, soft analog pad · *opens the filter* |
+| Vocal Ensemble | Pad | Wide vowel choir pad · *changes the vowel*; aftertouch swells |
+| Pulse Motion Pad | Pad | Pad gated by a tempo-synced rhythm drawn in MSEG 1 · *opens the filter* |
+| Synth Brass Stab | Brass | 80s analog brass with a punchy filter swell · *brighter* |
+| String Section | Strings | Ensemble of detuned saws with gentle vibrato · *wider ensemble* |
+| Legato Cello | Strings | Expressive solo string line with slow glide and vibrato · *brighter*; aftertouch too |
+| Berlin School | Sequence | Classic 1/16 sequencer bass-line with a slowly sweeping resonant filter (arp on) · *more resonance* |
+| Trance Gate | Sequence | Supersaw chords chopped into a 1/16 gate rhythm (arp CHORD mode) · *brighter* |
+| Pentatonic Rain | Sequence | Random notes in A minor pentatonic from chord memory, over three octaves · *bell layer* |
+| Synthwave Arp | Sequence | 80s up/down pulse arpeggio with chorus and echoes · *brighter* |
+| Riser | FX | Eight-second noise-and-supersaw build-up: pitch, brightness and width rise together · *more resonance* |
+| Impact Drop | FX | Downlifter: a falling boom with noise and a long tail · *darker* |
+| Laser Zap | FX | Retro sync-warp laser · *more warp* |
+| Radio Static | FX | Crushed, crackling lo-fi noise texture · *opens the filter* |
+
+The sequence presets switch the **arpeggiator** on: hold a note or chord.
+They follow the tempo (the host's in a plugin).
 
 ### Saving
 

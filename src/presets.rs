@@ -135,13 +135,13 @@ fn macro_routes(v: &mut Vec<(String, f32)>) {
     v.push((r(SRC_MACRO + 3, D_DETUNE), 0.8)); // M4 WIDTH
 }
 
-fn route(s: usize, d: usize, a: f32) -> (String, f32) {
+pub(crate) fn route(s: usize, d: usize, a: f32) -> (String, f32) {
     (format!("mod.{s}.{d}"), a)
 }
 
 /// Settings for MSEG `n` (1 or 2): mode (0 ENV, 1 LOOP), length in seconds
 /// and its points (x, y, curve).
-fn mseg(n: usize, mode: f32, time: f32, pts: &[(f32, f32, f32)]) -> Vec<(String, f32)> {
+pub(crate) fn mseg(n: usize, mode: f32, time: f32, pts: &[(f32, f32, f32)]) -> Vec<(String, f32)> {
     let mut v = vec![
         (format!("mseg{n}.mode"), mode),
         (format!("mseg{n}.time"), time),
@@ -741,6 +741,11 @@ fn drones_and_pads() -> Vec<Preset> {
             "Texture",
             with(
                 vec![
+                // output trim: the compressor at 1:1 is a clean gain stage
+                kv("fx.comp.on", 1.0),
+                kv("fx.comp.threshold_db", 0.0),
+                kv("fx.comp.ratio", 1.0),
+                kv("fx.comp.makeup_db", 5.5),
                     kv("eng1.table", t::SYNC),
                     kv("eng1.pos", 0.2),
                     kv("eng1.unison", 3.0),
@@ -782,8 +787,16 @@ fn drones_and_pads() -> Vec<Preset> {
     ]
 }
 
-fn kv(id: &str, v: f32) -> (String, f32) {
+pub(crate) fn kv(id: &str, v: f32) -> (String, f32) {
     (id.to_string(), v)
+}
+
+/// A preset with its tags given here (the library's way; the older factory
+/// sounds look theirs up in `factory_tags`).
+pub(crate) fn make_tagged(name: &str, category: &str, tags: &[&str], v: Vec<(String, f32)>) -> Preset {
+    let mut p = make(name, category, v);
+    p.tags = tags.iter().map(|t| t.to_string()).collect();
+    p
 }
 
 fn make(name: &str, category: &str, mut v: Vec<(String, f32)>) -> Preset {
@@ -800,7 +813,7 @@ fn make(name: &str, category: &str, mut v: Vec<(String, f32)>) -> Preset {
 }
 
 /// Table indices (see `wavetables::FACTORY`).
-mod t {
+pub(crate) mod t {
     pub const BASIC: f32 = 0.0;
     pub const HARM: f32 = 1.0;
     pub const PULSE: f32 = 2.0;
@@ -818,6 +831,7 @@ mod t {
 pub fn factory() -> Vec<Preset> {
     let mut all = classic();
     all.extend(drones_and_pads());
+    all.extend(crate::library::library());
     all
 }
 
@@ -1054,6 +1068,11 @@ fn classic() -> Vec<Preset> {
             "Chaos Atmos",
             "Atmos",
             vec![
+                // output trim: the compressor at 1:1 is a clean gain stage
+                kv("fx.comp.on", 1.0),
+                kv("fx.comp.threshold_db", 0.0),
+                kv("fx.comp.ratio", 1.0),
+                kv("fx.comp.makeup_db", 7.5),
                 kv("eng1.table", t::CHAOS),
                 kv("eng1.unison", 4.0),
                 kv("eng1.detune", 0.3),
@@ -1247,6 +1266,11 @@ fn classic() -> Vec<Preset> {
             "Arp Sequence",
             "Sequence",
             vec![
+                // output trim: the compressor at 1:1 is a clean gain stage
+                kv("fx.comp.on", 1.0),
+                kv("fx.comp.threshold_db", 0.0),
+                kv("fx.comp.ratio", 1.0),
+                kv("fx.comp.makeup_db", 9.0),
                 kv("arp.on", 1.0),
                 kv("arp.mode", 2.0),
                 kv("arp.rate", 12.0),
@@ -1300,6 +1324,11 @@ fn classic() -> Vec<Preset> {
             "Granular Choir",
             "Pad",
             vec![
+                // output trim: the compressor at 1:1 is a clean gain stage
+                kv("fx.comp.on", 1.0),
+                kv("fx.comp.threshold_db", 0.0),
+                kv("fx.comp.ratio", 1.0),
+                kv("fx.comp.makeup_db", 9.0),
                 kv("eng1.type", ENG_SAMPLE as f32),
                 kv("eng1.sample", 0.0),
                 kv("eng1.smp_mode", 1.0),
@@ -1655,7 +1684,7 @@ mod tests {
             all.iter().filter(|p| matches(p, q, &t)).map(|p| p.name.clone()).collect()
         };
         assert_eq!(find("tine", &[]), vec!["FM Tine Piano"]);
-        assert_eq!(find("KEYS fm", &[]), vec!["FM Glass Keys", "FM Tine Piano"]);
+        assert_eq!(find("KEYS fm", &[]), vec!["FM Glass Keys", "FM Tine Piano", "Dream Electric", "Music Box"]);
         assert_eq!(find("", &["granular", "wide"]), vec!["Granular Choir"]);
         assert_eq!(find("", &["drone"]).len(), 6);
         assert_eq!(find("pad", &["vocal", "evolving"]), vec!["Vox Morph", "Granular Choir"]);

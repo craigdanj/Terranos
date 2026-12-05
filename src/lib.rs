@@ -13,6 +13,7 @@ pub mod audio;
 pub mod dsp;
 pub mod mseg;
 pub mod params;
+pub mod library;
 pub mod presets;
 pub mod render;
 pub mod samples;
