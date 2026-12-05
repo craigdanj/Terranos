@@ -70,6 +70,9 @@ struct Cfg {
     arp: ArpCfg,
     /// Oversampling choice: 0 = off, 1 = 2×, 2 = 4×.
     quality: usize,
+    /// MPE on, and the member channels' bend range in semitones.
+    mpe: bool,
+    mpe_bend: f32,
 }
 
 /// SAMPLE engine settings.
@@ -300,6 +303,7 @@ impl Ctl {
 #[derive(Clone, Copy)]
 struct Pending {
     note: u8,
+    chan: u8,
     velocity: f32,
     /// The key was released before the note could start.
     released: bool,
@@ -321,6 +325,16 @@ struct Voice {
     lfo_held: [f32; 2],
     mseg_phase: [f32; 2],
     smp: [SmpVoice; 2],
+    /// MIDI channel the note came in on (MPE).
+    chan: u8,
+    /// Per-note expression: pitch offset (semitones), pressure, slide.
+    /// `x_*` are values a plugin host sent for this note.
+    note_bend: f32,
+    press: f32,
+    slide: f32,
+    x_bend: f32,
+    x_press: Option<f32>,
+    x_slide: Option<f32>,
     random: f32,
     phases: [[f32; UNISON]; 2],
     /// FM modulator phases.
@@ -362,6 +376,13 @@ impl Default for Voice {
             lfo_held: [0.0; 2],
             mseg_phase: [0.0; 2],
             smp: [SmpVoice::default(); 2],
+            chan: 0,
+            note_bend: 0.0,
+            press: 0.0,
+            slide: 0.0,
+            x_bend: 0.0,
+            x_press: None,
+            x_slide: None,
             random: 0.0,
             phases: [[0.0; UNISON]; 2],
             mphases: [[0.0; UNISON]; 2],
@@ -391,6 +412,12 @@ pub struct TerranosSynth {
     bend: f32,
     wheel: f32,
     after: f32,
+    /// CC 74 from a non-MPE source: slide for every note.
+    slide: f32,
+    /// MPE member channels: bend (−1..1), pressure and slide (0..1).
+    ch_bend: [f32; 16],
+    ch_press: [f32; 16],
+    ch_slide: [f32; 16],
     sustain: bool,
     held: [u8; 16],
     held_n: usize,
@@ -422,6 +449,10 @@ impl TerranosSynth {
             bend: 0.0,
             wheel: 0.0,
             after: 0.0,
+            slide: 0.0,
+            ch_bend: [0.0; 16],
+            ch_press: [0.0; 16],
+            ch_slide: [0.0; 16],
             sustain: false,
             held: [0; 16],
             held_n: 0,
@@ -538,6 +569,8 @@ impl TerranosSynth {
         c.bend_range = p.bend.get();
         c.arp = ArpCfg::read(&p.arp);
         c.quality = idx(&p.quality).min(2);
+        c.mpe = p.mpe.get() > 0.5;
+        c.mpe_bend = p.mpe_bend.get();
         // UI wheel and hardware CC1 share one value; the UI wins when it moves
         let w = p.wheel.get();
         if (w - self.wheel).abs() > 1e-4 {
@@ -545,7 +578,7 @@ impl TerranosSynth {
         }
     }
 
-    fn start_voice(&mut self, v: usize, note: u8, velocity: f32, legato: bool) {
+    fn start_voice(&mut self, v: usize, note: u8, chan: u8, velocity: f32, legato: bool) {
         self.clock += 1;
         self.seed = self
             .seed
@@ -564,6 +597,10 @@ impl TerranosSynth {
             voice.pitch = note as f32;
         }
         voice.age = self.clock;
+        voice.chan = chan;
+        voice.x_bend = 0.0;
+        voice.x_press = None;
+        voice.x_slide = None;
         voice.fade = 1.0;
         voice.pending = None;
         if !was_active {
@@ -602,7 +639,7 @@ impl TerranosSynth {
         self.last_voice = v;
     }
 
-    fn note_on(&mut self, note: u8, vel: u8) {
+    fn note_on(&mut self, note: u8, chan: u8, vel: u8) {
         let velocity = vel as f32 / 127.0;
         if self.cfg.mode == 0 {
             // poly: a free voice, else steal the oldest (released voices first,
@@ -617,14 +654,14 @@ impl TerranosSynth {
                     .unwrap_or_else(|| (0..VOICES).min_by_key(|&i| vs[i].age).unwrap_or(0))
             };
             match free {
-                Some(v) => self.start_voice(v, note, velocity, false),
+                Some(v) => self.start_voice(v, note, chan, velocity, false),
                 None => {
                     // fade the stolen voice out (a few ms), then start the note: no click
                     let v = victim();
                     self.clock += 1;
                     let voice = &mut self.voices[v];
                     voice.age = self.clock;
-                    voice.pending = Some(Pending { note, velocity, released: false });
+                    voice.pending = Some(Pending { note, chan, velocity, released: false });
                 }
             }
         } else {
@@ -633,11 +670,14 @@ impl TerranosSynth {
                 self.held_n += 1;
             }
             let legato = self.cfg.mode == 2 && self.voices[0].active && self.voices[0].gate;
-            self.start_voice(0, note, velocity, legato);
+            self.start_voice(0, note, chan, velocity, legato);
         }
     }
 
-    fn note_off(&mut self, note: u8) {
+    fn note_off(&mut self, note: u8, chan: u8) {
+        // with MPE the same key can sound on two channels: match both
+        let mpe = self.cfg.mpe;
+        let same = |n: u8, c: u8| n == note && (!mpe || c == chan);
         if self.cfg.mode != 0 {
             if let Some(i) = self.held[..self.held_n].iter().position(|n| *n == note) {
                 self.held.copy_within(i + 1..self.held_n, i);
@@ -648,18 +688,19 @@ impl TerranosSynth {
                 let vel = (self.voices[0].velocity * 127.0) as u8;
                 if self.voices[0].note == note {
                     // return to the previous held note; mono retriggers, legato glides
-                    self.start_voice(0, back, vel as f32 / 127.0, self.cfg.mode == 2);
+                    let ch = self.voices[0].chan;
+                    self.start_voice(0, back, ch, vel as f32 / 127.0, self.cfg.mode == 2);
                 }
                 return;
             }
         }
         for v in &mut self.voices {
             if let Some(p) = v.pending.as_mut() {
-                if p.note == note {
+                if same(p.note, p.chan) {
                     p.released = true;
                 }
             }
-            if v.active && v.gate && v.note == note {
+            if v.active && v.gate && same(v.note, v.chan) {
                 if self.sustain {
                     v.sustained = true;
                 } else {
@@ -686,21 +727,21 @@ impl TerranosSynth {
         }
     }
 
-    fn key_on(&mut self, note: u8, vel: u8) {
+    fn key_on(&mut self, note: u8, vel: u8, chan: u8) {
         if self.cfg.arp.on {
             let cfg = self.cfg.arp;
             self.arp.key_on(note, vel, &cfg, self.host_running);
         } else {
-            self.note_on(note, vel);
+            self.note_on(note, chan, vel);
         }
     }
 
-    fn key_off(&mut self, note: u8) {
+    fn key_off(&mut self, note: u8, chan: u8) {
         if self.cfg.arp.on {
             let cfg = self.cfg.arp;
             self.arp.key_off(note, &cfg);
         } else {
-            self.note_off(note);
+            self.note_off(note, chan);
         }
     }
 
@@ -722,8 +763,8 @@ impl TerranosSynth {
 
     fn arp_event(&mut self, e: ArpEvent) {
         match e {
-            ArpEvent::On(n, v) => self.note_on(n, v),
-            ArpEvent::Off(n) => self.note_off(n),
+            ArpEvent::On(n, v) => self.note_on(n, 0, v),
+            ArpEvent::Off(n) => self.note_off(n, 0),
         }
     }
 
@@ -759,19 +800,64 @@ impl TerranosSynth {
 
     fn handle(&mut self, m: MidiMessage) {
         match m {
-            MidiMessage::NoteOn { note, velocity, .. } if velocity > 0 => {
-                self.key_on(note, velocity)
+            MidiMessage::NoteOn { note, velocity, channel } if velocity > 0 => {
+                self.key_on(note, velocity, channel & 15)
             }
-            MidiMessage::NoteOn { note, .. } | MidiMessage::NoteOff { note, .. } => {
-                self.key_off(note)
+            MidiMessage::NoteOn { note, channel, .. } | MidiMessage::NoteOff { note, channel, .. } => {
+                self.key_off(note, channel & 15)
             }
-            MidiMessage::NoteOnId { note, velocity, .. } => {
-                self.key_on(note, (velocity * 127.0).round().clamp(1.0, 127.0) as u8)
+            MidiMessage::NoteOnId { note, velocity, channel, .. } => {
+                self.key_on(note, (velocity * 127.0).round().clamp(1.0, 127.0) as u8, channel & 15)
             }
-            MidiMessage::PitchBend { value, .. } => self.bend = (value as f32 - 8192.0) / 8192.0,
-            MidiMessage::ChannelPressure { value, .. } => self.after = value as f32 / 127.0,
+            // MPE: channel 1 (0 here) is the master channel; 2–16 carry one note each
+            MidiMessage::PitchBend { value, channel } => {
+                let b = (value as f32 - 8192.0) / 8192.0;
+                if self.cfg.mpe && channel & 15 != 0 {
+                    self.ch_bend[(channel & 15) as usize] = b;
+                } else {
+                    self.bend = b;
+                }
+            }
+            MidiMessage::ChannelPressure { value, channel } => {
+                let x = value as f32 / 127.0;
+                if self.cfg.mpe && channel & 15 != 0 {
+                    self.ch_press[(channel & 15) as usize] = x;
+                } else {
+                    self.after = x;
+                }
+            }
+            MidiMessage::PolyPressure { note, value, channel } => {
+                let mpe = self.cfg.mpe;
+                for v in self.voices.iter_mut().filter(|v| v.active && v.note == note && (!mpe || v.chan == channel & 15)) {
+                    v.x_press = Some(value as f32 / 127.0);
+                }
+            }
+            MidiMessage::NoteExpression { target, expression, value } => {
+                use soniclaw::core::NoteExpression as X;
+                for v in self.voices.iter_mut().filter(|v| v.active) {
+                    // hosts identify notes by key and channel (note IDs aren't tracked)
+                    let t = soniclaw::core::NoteTarget { note_id: -1, ..target };
+                    if !t.matches(-1, v.chan, v.note) {
+                        continue;
+                    }
+                    match expression {
+                        X::Tuning => v.x_bend = value as f32,
+                        X::Pressure => v.x_press = Some(value as f32),
+                        X::Timbre => v.x_slide = Some(value as f32),
+                        _ => {}
+                    }
+                }
+            }
             // a learned controller drives its parameter (and nothing else)
             MidiMessage::ControlChange { controller, value, .. } if self.learned_cc(controller, value) => {}
+            MidiMessage::ControlChange { controller: 74, value, channel } => {
+                let x = value as f32 / 127.0;
+                if self.cfg.mpe && channel & 15 != 0 {
+                    self.ch_slide[(channel & 15) as usize] = x;
+                } else {
+                    self.slide = x;
+                }
+            }
             MidiMessage::ControlChange {
                 controller: 1,
                 value,
@@ -847,6 +933,17 @@ impl TerranosSynth {
                 continue;
             }
             // --- control rate: sources -> matrix -> destinations
+            // per-note expression
+            if c.mpe && v.chan != 0 {
+                let ch = v.chan as usize;
+                v.note_bend = self.ch_bend[ch] * c.mpe_bend + v.x_bend;
+                v.press = v.x_press.unwrap_or(self.ch_press[ch]);
+                v.slide = v.x_slide.unwrap_or(self.ch_slide[ch]);
+            } else {
+                v.note_bend = v.x_bend;
+                v.press = v.x_press.unwrap_or(0.0);
+                v.slide = v.x_slide.unwrap_or(self.slide);
+            }
             let mut src = [0.0f32; NS];
             src[SRC_ENV2] = v.env[0].level;
             src[SRC_ENV3] = v.env[1].level;
@@ -866,7 +963,8 @@ impl TerranosSynth {
             src[SRC_VEL] = v.velocity;
             src[SRC_KEY] = (v.note as f32 - 60.0) / 48.0;
             src[SRC_WHEEL] = globals[0];
-            src[SRC_AFTER] = globals[1];
+            src[SRC_AFTER] = globals[1].max(v.press);
+            src[SRC_SLIDE] = v.slide;
             src[SRC_RAND] = v.random;
             src[SRC_MACRO..SRC_MACRO + 4].copy_from_slice(&c.macros);
             let mut m = [0.0f32; ND];
@@ -905,7 +1003,7 @@ impl TerranosSynth {
                 lvl[e] = (c.level[e] + m[D_LEVEL[e]]).clamp(0.0, 1.0);
                 to.warp[e] = (c.warp[e] + m[D_WARP[e]]).clamp(0.0, 1.0);
                 let det = (c.detune[e] + m[D_DETUNE]).clamp(0.0, 1.0);
-                let base = v.pitch + c.coarse[e] + c.fine[e] * 0.01 + m[D_PITCH[e]] + bend;
+                let base = v.pitch + c.coarse[e] + c.fine[e] * 0.01 + m[D_PITCH[e]] + bend + v.note_bend;
                 let sync = if c.kind[e] == ENG_WAVE && c.warp_mode[e] == 2 { 1.0 + to.warp[e] * 7.0 } else { 1.0 };
                 // FM: the modulator's sidebands widen the spectrum; pick a mip level that covers them
                 let fm_bw = if c.kind[e] == ENG_FM { 1.0 + c.ratio[e] * (1.0 + to.warp[e] * FM_DEPTH) } else { 1.0 };
@@ -1075,7 +1173,7 @@ impl TerranosSynth {
             let ready = self.voices[vi].pending.filter(|_| self.voices[vi].fade <= 0.0 || self.voices[vi].amp.is_idle());
             if let Some(p) = ready {
                 self.voices[vi].active = false;
-                self.start_voice(vi, p.note, p.velocity, false);
+                self.start_voice(vi, p.note, p.chan, p.velocity, false);
                 if p.released {
                     let sustain = self.sustain;
                     let v = &mut self.voices[vi];

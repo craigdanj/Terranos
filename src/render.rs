@@ -686,4 +686,103 @@ mod tests {
         let f = render_note(&frozen, 60, 100, |_, _| {});
         assert!(f.iter().all(|x| x.is_finite() && x.abs() < 4.0) && rms(&f[9_600..]) > 0.01);
     }
+
+    /// Like `render_events`, but mono and with the telemetry kept.
+    fn run_events(params: &Arc<Params>, events: &[(usize, MidiMessage)], total: usize) -> (Vec<f32>, Arc<Shared>) {
+        use crate::dsp::build_engine;
+        let bank = Arc::new(factory_bank().unwrap());
+        let shared = Arc::new(Shared::default());
+        let mut engine = build_engine(params, &bank, &shared, None).unwrap();
+        engine.prepare(ProcessSpec { sample_rate: 48_000.0, max_block_frames: 256, channels: 2 }).unwrap();
+        let mut out = vec![];
+        let mut ei = 0;
+        let mut pos = 0;
+        while pos < total {
+            let n = 256.min(total - pos);
+            let mut evs = vec![];
+            while ei < events.len() && events[ei].0 < pos + n {
+                evs.push(Event { frame: events[ei].0 - pos, message: events[ei].1 });
+                ei += 1;
+            }
+            let mut buf = vec![0.0; n * 2];
+            engine.process(&mut buf, &evs).unwrap();
+            out.extend(buf.chunks(2).map(|f| f[0] + f[1]));
+            pos += n;
+        }
+        (out, shared)
+    }
+
+    fn mpe_params(on: bool) -> Arc<Params> {
+        let p = Arc::new(Params::new(12).unwrap());
+        p.mpe.set(on as u8 as f32).unwrap();
+        p.by_id("f1.cutoff").unwrap().set(20_000.0).unwrap();
+        p.by_id("fx.delay.on").unwrap().set(0.0).unwrap();
+        p.by_id("fx.reverb.on").unwrap().set(0.0).unwrap();
+        p.by_id("amp.r").unwrap().set(0.005).unwrap();
+        p
+    }
+
+    fn on(ch: u8, note: u8) -> MidiMessage {
+        MidiMessage::NoteOn { channel: ch, note, velocity: 100 }
+    }
+
+    /// 14-bit bend for `st` semitones with a ±`range` range.
+    fn bend(ch: u8, st: f32, range: f32) -> MidiMessage {
+        MidiMessage::PitchBend { channel: ch, value: (8192.0 + st / range * 8192.0).round().min(16383.0) as u16 }
+    }
+
+    #[test]
+    fn mpe_bends_one_note_without_touching_the_others() {
+        let p = mpe_params(true);
+        // A3 on channel 2 bent up 12 semitones (±48 range) → A4
+        let (out, _) = run_events(&p, &[(0, bend(1, 12.0, 48.0)), (0, on(1, 57))], 24_000);
+        let hz = crate::wtedit::detect_pitch(&out[4_800..], 48_000.0).unwrap();
+        assert!((hz / 440.0 - 1.0).abs() < 0.01, "{hz}");
+        // a bend on channel 3 leaves the note on channel 2 alone
+        let (out, _) = run_events(&p, &[(0, on(1, 57)), (0, bend(2, 12.0, 48.0))], 24_000);
+        let hz = crate::wtedit::detect_pitch(&out[4_800..], 48_000.0).unwrap();
+        assert!((hz / 220.0 - 1.0).abs() < 0.01, "{hz}");
+        // without MPE every channel's bend is the global ±2 bend
+        let off = mpe_params(false);
+        let (out, _) = run_events(&off, &[(0, on(1, 57)), (0, bend(2, 2.0, 2.0))], 24_000);
+        let hz = crate::wtedit::detect_pitch(&out[4_800..], 48_000.0).unwrap();
+        assert!((hz / 246.94 - 1.0).abs() < 0.01, "{hz}");
+    }
+
+    #[test]
+    fn mpe_pressure_slide_and_note_off_are_per_channel() {
+        let p = mpe_params(true);
+        let ev = [
+            (0, on(1, 60)),
+            (0, on(2, 60)),
+            (256, MidiMessage::ChannelPressure { channel: 2, value: 127 }),
+            (256, MidiMessage::ControlChange { channel: 2, controller: 74, value: 64 }),
+            (256, MidiMessage::ChannelPressure { channel: 1, value: 20 }),
+            (512, MidiMessage::NoteOff { channel: 1, note: 60, velocity: 0 }),
+        ];
+        let (_, sh) = run_events(&p, &ev, 9_600);
+        // the last-played voice (channel 3) shows its own pressure and slide
+        assert!((sh.source(SRC_AFTER) - 1.0).abs() < 1e-6);
+        assert!((sh.source(SRC_SLIDE) - 64.0 / 127.0).abs() < 1e-6);
+        // only the note on channel 2 was released
+        assert_eq!(sh.voices(), 1);
+    }
+
+    #[test]
+    fn host_note_expressions_and_poly_aftertouch() {
+        use soniclaw::core::{NoteExpression, NoteTarget};
+        let p = mpe_params(false);
+        let t = NoteTarget { note_id: -1, channel: -1, key: 57 };
+        let ev = [
+            (0, on(0, 57)),
+            (0, MidiMessage::NoteExpression { target: t, expression: NoteExpression::Tuning, value: 12.0 }),
+            (0, MidiMessage::NoteExpression { target: t, expression: NoteExpression::Timbre, value: 0.25 }),
+            (0, MidiMessage::PolyPressure { channel: 0, note: 57, value: 127 }),
+        ];
+        let (out, sh) = run_events(&p, &ev, 24_000);
+        let hz = crate::wtedit::detect_pitch(&out[4_800..], 48_000.0).unwrap();
+        assert!((hz / 440.0 - 1.0).abs() < 0.01, "{hz}");
+        assert!((sh.source(SRC_SLIDE) - 0.25).abs() < 1e-6);
+        assert!((sh.source(SRC_AFTER) - 1.0).abs() < 1e-6);
+    }
 }

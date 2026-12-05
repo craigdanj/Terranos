@@ -103,7 +103,7 @@ fn mseg_module(app: &mut App, ui: &mut Ui) {
         mseg_options(ui, &params.mseg[tab]);
         let m = &params.mseg[tab];
         ui.horizontal_top(|ui| {
-            super::mseg_editor::mseg_editor(ui, m, Vec2::new(740.0, 100.0), col::MOD, mseg_playhead(&shared, tab));
+            super::mseg_editor::mseg_editor(ui, m, Vec2::new(740.0, 92.0), col::MOD, mseg_playhead(&shared, tab));
             ui.vertical(|ui| {
                 mseg_controls(ui, m, 46.0, &params, &shared);
             });
@@ -627,6 +627,20 @@ fn voice_module(app: &mut App, ui: &mut Ui) {
                 .step(1.0)
                 .fmt(|v| format!("±{v:.0} st"))
                 .show(ui, &params, &shared);
+            ui.vertical(|ui| {
+                ui.add_space(6.0);
+                switch(ui, &params.mpe, col::E2).on_hover_text(
+                    "MPE: each note on MIDI channels 2–16 gets its own pitch bend, pressure (AFTER) and slide (CC 74). Channel 1 stays global",
+                );
+                crug::caption(ui, "MPE");
+            });
+            if params.mpe.get() > 0.5 {
+                knob(&params.mpe_bend, "MPE BEND", 42.0, col::E2)
+                    .step(1.0)
+                    .fmt(|v| format!("±{v:.0} st"))
+                    .show(ui, &params, &shared)
+                    .on_hover_text("Pitch-bend range of each note (48 is the MPE standard)");
+            }
         });
     });
 }
@@ -669,7 +683,8 @@ fn keys_module(app: &mut App, ui: &mut Ui) {
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 5.0;
-                    for s in [SRC_VEL, SRC_KEY, SRC_WHEEL, SRC_AFTER, SRC_RAND] {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for s in [SRC_VEL, SRC_KEY, SRC_WHEEL, SRC_AFTER, SRC_SLIDE, SRC_RAND] {
                         super::controls::source_chip(ui, s, col::MOD);
                     }
                 });
@@ -755,8 +770,8 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
         Module::new("MODULATION MATRIX").show(ui, |ui| {
             let mut m: Vec<Vec<f32>> = (0..NS).map(|s| (0..ND).map(|d| params.amount(s, d).get()).collect()).collect();
             let before = m.clone();
-            let mr = ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(50.0, 20.0)).accent(col::MOD));
-            matrix_drop(ui, &mr, &params, Vec2::new(50.0, 20.0));
+            let mr = ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(50.0, 19.0)).accent(col::MOD));
+            matrix_drop(ui, &mr, &params, Vec2::new(50.0, 19.0));
             for s in 0..NS {
                 for d in 0..ND {
                     if m[s][d] != before[s][d] {
