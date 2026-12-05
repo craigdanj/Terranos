@@ -141,6 +141,7 @@ controller.
 |---|---|
 | **⌘Z** (macOS) / **Ctrl+Z** | Undo |
 | **⇧⌘Z** / **Ctrl+Shift+Z** or **Ctrl+Y** | Redo |
+| **⌘F** / **Ctrl+F** | Open the preset browser with the cursor in its search box |
 | The **↶ ↷** buttons next to the preset bar | Undo / redo (greyed out when there's nothing to undo or redo) |
 
 A whole knob drag is one step, and so is a sweep on a hardware controller:
@@ -185,6 +186,8 @@ it, or click the switch and use the arrow keys.
 | **Preset bar** | Current preset name and category. See [Presets](#11-presets) |
 | **‹ ›** next to the preset bar | Previous / next preset |
 | **↶ ↷** | Undo / redo ([section 3](#undo-and-redo)) |
+| **☆ Star** | Add the current preset to your favourites, or remove it |
+| **Die** | A new random sound. **Shift-click** varies the current sound a little instead. See [Random sounds](#random-sounds) |
 | **Voice count** (`4 / 16`) and LED | Voices currently sounding |
 | **TEMPO** | Beats per minute for synced LFOs, the delay and the arpeggiator. In a plugin it shows the host's tempo, labelled **HOST** |
 | **VOLUME** | Master output volume |
@@ -1029,12 +1032,56 @@ LFO set to 1/4 completes one cycle per beat.
 
 ## 11. Presets
 
-### Browsing
+### Browsing and searching
 
 * **‹ / ›** next to the preset bar step through all presets.
-* **Click the preset name** or the **download (⤓) icon** to open the
-  **Presets** window, grouped by category. Click a name to load it.
+* **Click the preset name**, the **download (⤓) icon** or press **⌘F /
+  Ctrl+F** to open the **Presets** browser. Click a name to load it.
 * Loading a preset releases any held notes.
+
+![Preset browser](guide/preset-browser.png)
+
+| In the browser | What it does |
+|---|---|
+| **Search box** | Shows presets whose name, category or tags contain every word you type, in any order and any case: `fm keys`, `dark bass`, `vocal`. Press **Enter** to load the first match |
+| **Tag buttons** | Click tags to show only presets that have **all** of them (for example *warm* + *vintage*). **clear tags** turns them all off |
+| **Favourites only** | Shows just your starred presets |
+| **☆ next to a name** | Adds that preset to your favourites (☆ turns solid), or removes it |
+
+The count above the list ("3 of 18 presets") shows how much the filters let
+through. Results stay grouped by category.
+
+**Favourites** are also set with the star next to the undo/redo buttons, for
+the preset that's loaded. They're kept in `~/.terranos/favourites.json`, so
+the desktop app and the plugin share them, and they survive updates.
+
+**Tags** describe a sound (*warm*, *evolving*, *fm*, *granular*,
+*tempo sync*…). Every factory preset has a few. Give your own presets tags
+when you save them (below).
+
+### Random sounds
+
+The **die** in the top bar builds a brand-new sound: random engine types,
+tables or samples, warp, unison, a low-pass or ladder filter with an envelope
+on it, plucky or pad-like envelopes, a few modulation routes, and some
+effects. It's random within limits chosen to keep the result playable, so
+it's a good way to find a starting point. The four macros are routed as in the
+factory presets.
+
+**Shift-click** the die to **vary** the current sound instead: every
+continuous setting (levels, positions, cutoffs, envelope times, effect
+amounts…) moves a little, while engine types, tables, filter types, switches
+and routings stay as they are. Press it a few times to wander away from a
+preset gradually.
+
+Either way:
+
+* Your **volume**, **tempo**, **arpeggiator** pattern and settings, **MPE**,
+  oversampling, voice mode and bend range are left alone.
+* The preset bar shows *Random 1234* (or *Name (varied)*) until you load or
+  save a preset.
+* Each press is **one undo step**, so ⌘Z takes you straight back.
+* **Save** it like any other preset to keep it.
 
 ### Factory presets
 
@@ -1063,7 +1110,9 @@ LFO set to 1/4 completes one cycle per beat.
 
 1. Click the **upload (⤒) icon** at the left of the preset bar.
 2. Type a name (it starts with the current preset's name).
-3. Press **Enter** or click **Save**.
+3. Optionally type **tags** in the second box, separated by commas (`warm,
+   pad, evolving`). They start as the current preset's tags.
+4. Press **Enter** or click **Save**.
 
 Presets are saved to **`~/.terranos/presets/`** as `<name>.json` and appear in
 the **User** category of both the app and the plugin. Saving with an existing
@@ -1084,7 +1133,8 @@ defaults, so they're small and easy to share or edit by hand:
   },
   "tables": {
     "eng1": "My Wavetable"
-  }
+  },
+  "tags": ["warm", "pad"]
 }
 ```
 

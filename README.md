@@ -89,11 +89,18 @@ plugin through the CLAP ABI like a DAW would and screenshots its editor.
 
 ## Presets
 
-Sixteen factory presets ship in code (`src/presets.rs`). The preset bar's save
-button writes JSON to `~/.terranos/presets/`; those files load at start-up in
-both the app and the plugin. A preset stores only values that differ from the
-defaults (plus imported table names), so presets keep working as parameters
-are added.
+Eighteen tagged factory presets ship in code (`src/presets.rs`). The preset
+bar's save button writes JSON (with optional tags) to `~/.terranos/presets/`;
+those files load at start-up in both the app and the plugin. A preset stores
+only values that differ from the defaults (plus imported table and sample
+names), so presets keep working as parameters are added.
+
+The browser (⌘F / Ctrl+F) searches names, categories and tags, filters by tag
+chips and by **favourites** (starred presets, kept in
+`~/.terranos/favourites.json` and shared with the plugin). The **die** in the
+top bar makes a random but playable sound; Shift-click varies the current one.
+Both are single undo steps and leave volume, tempo, the arpeggiator and MPE
+alone.
 
 ## Code map
 
