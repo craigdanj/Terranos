@@ -51,11 +51,11 @@ output, MIDI input, last preset, window size and MIDI-learn links in
 | **Noise** | White noise layer |
 | **2 filters** | State-variable (TPT) LP24 / LP12 / BP / HP / Notch, plus a zero-delay-feedback 4-pole **ladder** with saturating, self-oscillating resonance; drive and key tracking; serial, parallel or F1-only routing |
 | **Amp** | Exponential ADSR with velocity sensitivity |
-| **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (six shapes, retrigger, **tempo sync**), two drawable **MSEGs** (up to 16 points with curved segments, one-shot or looping, free or tempo-synced), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, through a **15 × 14 matrix**, the right-click menu on any knob, or by **dragging a source chip onto a knob** |
+| **Modulation** | ENV 2, ENV 3, LFO 1 and LFO 2 (six shapes, retrigger, **tempo sync**), two drawable **MSEGs** (up to 16 points with curved segments, one-shot or looping, free or tempo-synced), velocity, key, mod wheel, aftertouch, per-note random and **4 macros**, through a **15 × 18 matrix** (14 synth destinations plus FX A–D), the right-click menu on any knob, or by **dragging a source chip onto a knob** |
 | **Arpeggiator** | Up, down, up/down, random, as-played and chord modes; 4 bars – 1/32 incl. dotted and triplet; 1–4 octaves; gate; swing; latch; a **16-step pattern** with rests, per-step velocity and transpose; tap tempo; follows the host's bars in the plugin |
 | **Voices** | 16-voice poly, mono or legato, glide, pitch-bend range, sustain pedal |
 | **Editing** | Undo/redo (⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Y) for every parameter change, a drag or controller sweep counting as one step; **MIDI learn** on any knob (right-click), with logarithmic response for log knobs |
-| **FX** | Drive → Chorus → Phaser → Ping-pong delay (tempo-syncable) → Reverb, each switchable |
+| **FX** | Eight effects in any order (drag to reorder): **Drive** with six types (soft, hard, tube, fold, bit-crush, rectify; 2× oversampled), **Filter** (the synth's six types), 3-band **EQ**, stereo-linked **Compressor** with gain-reduction meter, Chorus, Phaser, Ping-pong delay (tempo-syncable), Reverb. **FX A–D** modulation slots route any matrix source to any effect setting (drag a source onto an effect knob) without moving the knob |
 | **Output** | Volume with a gentle safety soft-clip, spectrum analyser, vectorscope and meters |
 
 ## Pages
@@ -68,7 +68,7 @@ output, MIDI input, last preset, window size and MIDI-learn links in
 
 `plugin/` wraps the same engine and interface as a CLAP instrument:
 
-* all 489 parameters automatable, with stable IDs and readable names
+* all 584 parameters automatable, with stable IDs and readable names
   (*Engine 1 Position*, *Mod LFO 1 > F1 CUT*, *Arp Step 3 Velocity*);
 * the full sound saved with the host project (preset JSON);
 * host tempo and song position drive synced LFOs, the delay and the arp;
@@ -108,8 +108,9 @@ are added.
 | `src/dsp/arp.rs` | Arpeggiator and step pattern |
 | `src/mseg.rs` | MSEG shapes: evaluation, point editing, ready-made shapes |
 | `src/dsp/parts.rs` | Envelope, LFO shapes, SVF filter, PolyBLEP oscillator, RNG |
+| `src/dsp/fx.rs` | The effects rack: ordering, FX modulation slots, EQ, compressor, distortion, filter |
 | `src/dsp/delay.rs` | Ping-pong delay with tempo sync |
-| `src/dsp/mod.rs` | Engine graph: synth → FX slots → master + UI tap |
+| `src/dsp/mod.rs` | Engine graph: synth → FX rack → master + UI tap |
 | `src/dsp/shared.rs` | Lock-free audio ↔ UI telemetry and the wavetable-bank hand-off |
 | `src/params.rs` | Every parameter (Soniclaw `Parameter` atomics), matrix layout, tempo divisions |
 | `src/audio.rs` | Soniclaw `OutputHost`, preview-mode thread, MIDI input (desktop app) |

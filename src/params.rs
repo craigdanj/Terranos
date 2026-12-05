@@ -26,9 +26,9 @@ pub const SRC_MACRO: usize = 9;
 pub const SRC_MSEG: usize = 13;
 
 /// Modulation destinations, in matrix-column order.
-pub const DESTS: [&str; 14] = [
+pub const DESTS: [&str; 18] = [
     "E1 POS", "E1 PITCH", "E1 LEVEL", "E1 WARP", "E2 POS", "E2 PITCH", "E2 LEVEL", "E2 WARP",
-    "DETUNE", "F1 CUT", "F1 RES", "F2 CUT", "AMP", "PAN",
+    "DETUNE", "F1 CUT", "F1 RES", "F2 CUT", "AMP", "PAN", "FX A", "FX B", "FX C", "FX D",
 ];
 pub const D_POS: [usize; 2] = [0, 4];
 pub const D_PITCH: [usize; 2] = [1, 5];
@@ -39,6 +39,9 @@ pub const D_CUT: [usize; 2] = [9, 11];
 pub const D_RES: usize = 10;
 pub const D_AMP: usize = 12;
 pub const D_PAN: usize = 13;
+/// Four effect-modulation slots; each slot picks which effect setting it moves.
+pub const D_FX: [usize; 4] = [14, 15, 16, 17];
+pub const FX_MOD_SLOTS: usize = 4;
 pub const NS: usize = SOURCES.len();
 pub const ND: usize = DESTS.len();
 
@@ -55,6 +58,7 @@ pub const DEST_SCALE: [f32; ND] = [
     6.0, // filter 2 cutoff, octaves
     1.0, // amp
     1.0, // pan
+    1.0, 1.0, 1.0, 1.0, // FX A–D: fractions of the target knob's travel
 ];
 
 pub const WARP_MODES: [&str; 4] = ["OFF", "BEND", "SYNC", "MIRR"];
@@ -134,22 +138,38 @@ pub struct ArpParams {
     pub steps: Vec<StepParams>,
 }
 
-pub const FX_NAMES: [&str; 5] = ["DRIVE", "CHORUS", "PHASER", "DELAY", "REVERB"];
-pub const FX_KINDS: [EffectKind; 5] = [
+pub const NFX: usize = 8;
+pub const FX_NAMES: [&str; NFX] = ["DRIVE", "CHORUS", "PHASER", "DELAY", "REVERB", "EQ", "COMP", "FILTER"];
+/// Soniclaw effect behind each unit (only CHORUS, PHASER and REVERB use one;
+/// the others are Terranos's own, see `dsp::fx`).
+pub const FX_KINDS: [EffectKind; NFX] = [
     EffectKind::Drive,
     EffectKind::Chorus,
     EffectKind::Phaser,
     EffectKind::Delay,
     EffectKind::FdnReverb,
+    EffectKind::Eq,
+    EffectKind::Compressor,
+    EffectKind::StateVariable,
 ];
+pub const FX_DRIVE: usize = 0;
 pub const FX_DELAY: usize = 3;
-pub const FX_PREFIX: [&str; 5] = [
+pub const FX_EQ: usize = 5;
+pub const FX_COMP: usize = 6;
+pub const FX_FILTER: usize = 7;
+pub const FX_PREFIX: [&str; NFX] = [
     "fx.drive",
     "fx.chorus",
     "fx.phaser",
     "fx.delay",
     "fx.reverb",
+    "fx.eq",
+    "fx.comp",
+    "fx.filter",
 ];
+/// Default processing order (unit indices).
+pub const DEFAULT_FX_ORDER: [usize; NFX] = [FX_DRIVE, FX_FILTER, FX_EQ, FX_COMP, 1, 2, FX_DELAY, 4];
+pub const FX_FILTER_TYPES: [&str; 6] = ["LP24", "LP12", "BP", "HP", "NOTCH", "LADDER"];
 
 pub struct EngineParams {
     pub on: P,
@@ -242,9 +262,15 @@ pub struct Params {
     pub quality: P,
     pub volume: P,
     pub wheel: P,
-    pub fx_on: [P; 5],
+    pub fx_on: [P; NFX],
     /// Parameters owned by Soniclaw's `AutomatedEffect`s, one list per FX slot.
-    pub fx: [Vec<P>; 5],
+    pub fx: [Vec<P>; NFX],
+    /// `fx.order1..8`: which unit runs in each position.
+    pub fx_order: Vec<P>,
+    /// `fxmod1..4.target`: 0 = none, else 1 + index into `fx_targets`.
+    pub fx_mod: Vec<P>,
+    /// Effect settings a modulation slot can move: (unit, setting index).
+    pub fx_targets: Vec<(usize, usize)>,
     /// Tempo used when no host clock is present.
     pub bpm: P,
     pub delay_sync: P,
@@ -455,9 +481,50 @@ impl Params {
             p(a, "fx.phaser.on", "Phaser", 0.0, 1.0, 0.0, "")?,
             p(a, "fx.delay.on", "Delay", 0.0, 1.0, 1.0, "")?,
             p(a, "fx.reverb.on", "Reverb", 0.0, 1.0, 1.0, "")?,
+            p(a, "fx.eq.on", "EQ", 0.0, 1.0, 0.0, "")?,
+            p(a, "fx.comp.on", "Compressor", 0.0, 1.0, 0.0, "")?,
+            p(a, "fx.filter.on", "Filter FX", 0.0, 1.0, 0.0, "")?,
         ];
-        let mut fx: [Vec<P>; 5] = Default::default();
+        let mut fx: [Vec<P>; NFX] = Default::default();
         for (i, slot) in fx.iter_mut().enumerate() {
+            // Terranos's own units (see dsp::fx); the order of each list matters
+            let own: Option<Vec<P>> = match i {
+                FX_DRIVE => Some(vec![
+                    p(a, "fx.drive.drive", "Drive", 0.0, 32.0, 2.0, "")?,
+                    p(a, "fx.drive.mix", "Drive mix", 0.0, 1.0, 0.5, "")?,
+                    p(a, "fx.drive.type", "Drive type", 0.0, 5.0, 0.0, "")?,
+                    p(a, "fx.drive.tone", "Drive tone", 0.0, 1.0, 1.0, "")?,
+                ]),
+                FX_EQ => Some(vec![
+                    p(a, "fx.eq.low_db", "EQ low gain", -18.0, 18.0, 0.0, "dB")?,
+                    p(a, "fx.eq.low_hz", "EQ low freq", 30.0, 1000.0, 120.0, "Hz")?,
+                    p(a, "fx.eq.mid_db", "EQ mid gain", -18.0, 18.0, 0.0, "dB")?,
+                    p(a, "fx.eq.mid_hz", "EQ mid freq", 100.0, 10_000.0, 1000.0, "Hz")?,
+                    p(a, "fx.eq.mid_q", "EQ mid Q", 0.2, 8.0, 0.9, "")?,
+                    p(a, "fx.eq.high_db", "EQ high gain", -18.0, 18.0, 0.0, "dB")?,
+                    p(a, "fx.eq.high_hz", "EQ high freq", 1000.0, 18_000.0, 6000.0, "Hz")?,
+                ]),
+                FX_COMP => Some(vec![
+                    p(a, "fx.comp.threshold_db", "Threshold", -48.0, 0.0, -18.0, "dB")?,
+                    p(a, "fx.comp.ratio", "Ratio", 1.0, 20.0, 4.0, ":1")?,
+                    p(a, "fx.comp.attack_ms", "Attack", 0.1, 100.0, 10.0, "ms")?,
+                    p(a, "fx.comp.release_ms", "Release", 10.0, 1000.0, 120.0, "ms")?,
+                    p(a, "fx.comp.makeup_db", "Makeup", 0.0, 24.0, 0.0, "dB")?,
+                    p(a, "fx.comp.mix", "Comp mix", 0.0, 1.0, 1.0, "")?,
+                ]),
+                FX_FILTER => Some(vec![
+                    p(a, "fx.filter.type", "Filter FX type", 0.0, 5.0, 0.0, "")?,
+                    p(a, "fx.filter.cutoff", "Filter FX cutoff", 20.0, 20_000.0, 2000.0, "Hz")?,
+                    p(a, "fx.filter.res", "Filter FX resonance", 0.0, 1.0, 0.3, "")?,
+                    p(a, "fx.filter.drive", "Filter FX drive", 0.0, 1.0, 0.0, "")?,
+                    p(a, "fx.filter.mix", "Filter FX mix", 0.0, 1.0, 1.0, "")?,
+                ]),
+                _ => None,
+            };
+            if let Some(v) = own {
+                *slot = v;
+                continue;
+            }
             if i == FX_DELAY {
                 // Terranos's own ping-pong delay (see dsp::delay)
                 *slot = vec![
@@ -473,6 +540,19 @@ impl Params {
             *slot = e.parameters().to_vec();
             a.extend(slot.iter().cloned());
         }
+        let fx_order = (0..NFX)
+            .map(|i| p(a, &format!("fx.order{}", i + 1), "FX order", 0.0, (NFX - 1) as f32, DEFAULT_FX_ORDER[i] as f32, ""))
+            .collect::<Result<Vec<_>, _>>()?;
+        // every continuous effect setting can be a modulation target
+        let fx_targets: Vec<(usize, usize)> = (0..NFX)
+            .flat_map(|i| {
+                let f = &fx[i];
+                (0..f.len()).filter(move |&j| !f[j].info().id.ends_with(".type")).map(move |j| (i, j))
+            })
+            .collect();
+        let fx_mod = (0..FX_MOD_SLOTS)
+            .map(|s| p(a, &format!("fxmod{}.target", s + 1), "FX mod target", 0.0, fx_targets.len() as f32, 0.0, ""))
+            .collect::<Result<Vec<_>, _>>()?;
         let bpm = p(a, "clock.bpm", "Tempo", 40.0, 240.0, 120.0, "bpm")?;
         let delay_sync = p(a, "fx.delay.sync", "Delay sync", 0.0, 1.0, 0.0, "")?;
         let delay_div = p(a, "fx.delay.div", "Delay division", 0.0, 15.0, 10.0, "")?;
@@ -547,6 +627,9 @@ impl Params {
             wheel,
             fx_on,
             fx,
+            fx_order,
+            fx_mod,
+            fx_targets,
             bpm,
             delay_sync,
             delay_div,
@@ -568,6 +651,87 @@ impl Params {
     pub fn fx_param(&self, slot: usize, key: &str) -> Option<&P> {
         let id = format!("{}.{key}", FX_PREFIX[slot]);
         self.fx[slot].iter().find(|p| p.info().id == id)
+    }
+
+    /// The processing order: a permutation of the units (repaired if the
+    /// stored values repeat a unit).
+    pub fn fx_order(&self) -> [usize; NFX] {
+        let mut out = [usize::MAX; NFX];
+        let mut used = [false; NFX];
+        let mut n = 0;
+        for p in &self.fx_order {
+            let u = idx(p).min(NFX - 1);
+            if !used[u] {
+                used[u] = true;
+                out[n] = u;
+                n += 1;
+            }
+        }
+        for u in DEFAULT_FX_ORDER {
+            if !used[u] {
+                used[u] = true;
+                out[n] = u;
+                n += 1;
+            }
+        }
+        out
+    }
+
+    pub fn set_fx_order(&self, order: &[usize; NFX]) {
+        for (p, u) in self.fx_order.iter().zip(order) {
+            let _ = p.set(*u as f32);
+        }
+    }
+
+    /// Move unit `u` to position `to` in the chain.
+    pub fn move_fx(&self, u: usize, to: usize) {
+        let mut o: Vec<usize> = self.fx_order().to_vec();
+        if let Some(from) = o.iter().position(|x| *x == u) {
+            o.remove(from);
+            o.insert(to.min(NFX - 1), u);
+            let mut a = [0; NFX];
+            a.copy_from_slice(&o);
+            self.set_fx_order(&a);
+        }
+    }
+
+    /// The effect setting modulation slot `s` moves, as (unit, setting index).
+    pub fn fx_mod_target(&self, s: usize) -> Option<(usize, usize)> {
+        let t = idx(self.fx_mod.get(s)?);
+        if t == 0 {
+            None
+        } else {
+            self.fx_targets.get(t - 1).copied()
+        }
+    }
+
+    /// The slot already moving `(unit, setting)`, if any.
+    pub fn fx_mod_slot_for(&self, unit: usize, j: usize) -> Option<usize> {
+        (0..FX_MOD_SLOTS).find(|&s| self.fx_mod_target(s) == Some((unit, j)))
+    }
+
+    /// A slot for `(unit, setting)`: the one already assigned, else the first
+    /// free one (assigning it). None when all four are in use.
+    pub fn fx_mod_assign(&self, unit: usize, j: usize) -> Option<usize> {
+        if let Some(s) = self.fx_mod_slot_for(unit, j) {
+            return Some(s);
+        }
+        let t = self.fx_targets.iter().position(|x| *x == (unit, j))?;
+        let s = (0..FX_MOD_SLOTS).find(|&s| self.fx_mod_target(s).is_none())?;
+        // a slot that's free may still have routes from earlier: start clean
+        for src in 0..NS {
+            let _ = self.amount(src, D_FX[s]).set(0.0);
+        }
+        let _ = self.fx_mod[s].set((t + 1) as f32);
+        Some(s)
+    }
+
+    /// Readable name of a target: "REVERB MIX".
+    pub fn fx_target_name(&self, unit: usize, j: usize) -> String {
+        let id = self.fx[unit][j].info().id;
+        let key = id.rsplit('.').next().unwrap_or(id);
+        let key = key.trim_end_matches("_ms").trim_end_matches("_hz").trim_end_matches("_db").replace('_', " ");
+        format!("{} {}", FX_NAMES[unit], key.to_uppercase())
     }
 
     /// Reset everything to defaults.

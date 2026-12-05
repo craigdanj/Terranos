@@ -91,6 +91,8 @@ pub struct PKnob<'a> {
     log: bool,
     bipolar: bool,
     dest: Option<usize>,
+    /// An effect setting (unit, index) that FX modulation slots can move.
+    fx: Option<(usize, usize)>,
     ticks: u16,
     step: Option<f32>,
     fmt: Option<Box<dyn Fn(f32) -> String + 'a>>,
@@ -105,6 +107,7 @@ pub fn knob<'a>(p: &'a P, label: &'a str, d: f32, accent: Color32) -> PKnob<'a> 
         log: false,
         bipolar: false,
         dest: None,
+        fx: None,
         ticks: 0,
         step: None,
         fmt: None,
@@ -118,6 +121,11 @@ impl<'a> PKnob<'a> {
     }
     pub fn bipolar(mut self) -> Self {
         self.bipolar = true;
+        self
+    }
+    /// An effect setting: modulatable through the FX A–D slots.
+    pub fn fx_target(mut self, unit: usize, j: usize) -> Self {
+        self.fx = Some((unit, j));
         self
     }
     /// Show modulation for this matrix destination and offer the modulation menu.
@@ -138,7 +146,15 @@ impl<'a> PKnob<'a> {
         self
     }
 
-    pub fn show(self, ui: &mut Ui, params: &Params, shared: &Shared) -> Response {
+    pub fn show(mut self, ui: &mut Ui, params: &Params, shared: &Shared) -> Response {
+        // FX slots are in fractions of the knob's travel, not the knob's units
+        let mut norm = false;
+        if let Some((u, j)) = self.fx {
+            if let Some(s) = params.fx_mod_slot_for(u, j) {
+                self.dest = Some(D_FX[s]);
+                norm = true;
+            }
+        }
         let info = self.p.info();
         let (min, max) = (info.min, info.max);
         let mut v = self.p.get();
@@ -167,7 +183,9 @@ impl<'a> PKnob<'a> {
         };
         if let Some(d) = self.dest {
             // normalised knob units per unit of the destination's scaled offset
-            let per = if self.log {
+            let per = if norm {
+                1.0
+            } else if self.log {
                 1.0 / (max / min).log2()
             } else {
                 1.0 / (max - min)
@@ -199,7 +217,7 @@ impl<'a> PKnob<'a> {
             }
         }
         let r = ui.add(k);
-        if let Some(d) = self.dest {
+        if self.dest.is_some() || self.fx.is_some() {
             if let Some(drag) = egui::DragAndDrop::payload::<ModDrag>(ui.ctx()) {
                 // a source is being dragged: show which knobs accept it
                 let over = r.contains_pointer();
@@ -210,14 +228,28 @@ impl<'a> PKnob<'a> {
                 }
                 ui.painter().rect_stroke(ring, 10.0, egui::Stroke::new(if over { 2.0 } else { 1.0 }, crug::paint::alpha(c, if over { 0.95 } else { 0.45 })), egui::StrokeKind::Outside);
                 if over {
-                    let amt = params.amount(drag.0, d).get();
-                    let tip = if amt != 0.0 { format!("{} > {} ({:+.0} %)", SOURCES[drag.0], DESTS[d], amt * 100.0) } else { format!("{} > {}", SOURCES[drag.0], DESTS[d]) };
+                    let amt = self.dest.map_or(0.0, |d| params.amount(drag.0, d).get());
+                    let target = match (self.fx, self.dest) {
+                        (Some((u, j)), _) => params.fx_target_name(u, j),
+                        (None, Some(d)) => DESTS[d].to_string(),
+                        _ => String::new(),
+                    };
+                    let tip = if self.fx.is_some() && self.dest.is_none() && (0..FX_MOD_SLOTS).all(|s| params.fx_mod_target(s).is_some()) {
+                        "All four FX slots are in use".to_string()
+                    } else if amt != 0.0 {
+                        format!("{} > {} ({:+.0} %)", SOURCES[drag.0], target, amt * 100.0)
+                    } else {
+                        format!("{} > {}", SOURCES[drag.0], target)
+                    };
                     ui.painter().text(egui::pos2(r.rect.center().x, r.rect.top() - 5.0), egui::Align2::CENTER_BOTTOM, tip, egui::FontId::proportional(9.0), Color32::WHITE);
                 }
             }
             if let Some(drag) = r.dnd_release_payload::<ModDrag>() {
                 let invert = ui.input(|i| i.modifiers.shift);
-                drop_source(params, drag.0, d, invert);
+                let d = self.dest.or_else(|| self.fx.and_then(|(u, j)| params.fx_mod_assign(u, j)).map(|s| D_FX[s]));
+                if let Some(d) = d {
+                    drop_source(params, drag.0, d, invert);
+                }
             }
         }
         // ignore float noise from the knob's own value mapping
@@ -242,9 +274,13 @@ impl<'a> PKnob<'a> {
                 ui.ctx().request_repaint();
             }
         }
-        knob_menu(&r, params, shared, self.dest, self.label, index, self.log);
+        if let Some((u, j)) = self.fx {
+            fx_knob_menu(&r, params, shared, (u, j), self.label, index, self.log);
+        } else {
+            knob_menu(&r, params, shared, self.dest, self.label, index, self.log);
+        }
         let cc = index.and_then(|i| shared.cc_for_param(i));
-        let hint = match (self.dest.is_some(), cc) {
+        let hint = match (self.dest.is_some() || self.fx.is_some(), cc) {
             (true, Some(cc)) => format!("MIDI CC {cc} · right-click to modulate or change MIDI learn"),
             (true, None) => "Right-click to modulate or MIDI learn".to_string(),
             (false, Some(cc)) => format!("MIDI CC {cc} · right-click to change"),
@@ -262,7 +298,12 @@ pub fn knob_menu(r: &Response, params: &Params, shared: &Shared, dest: Option<us
             mod_sliders(ui, params, d, name);
             ui.separator();
         }
-        let Some(i) = index else { return };
+        midi_learn_items(ui, shared, index, log);
+    });
+}
+
+fn midi_learn_items(ui: &mut Ui, shared: &Shared, index: Option<usize>, log: bool) {
+    let Some(i) = index else { return };
         let label = |t: &str| egui::RichText::new(t.to_string());
         if shared.learning() == Some(i) {
             ui.label(label("Waiting for a controller… move a knob or fader on your MIDI device").weak());
@@ -286,6 +327,32 @@ pub fn knob_menu(r: &Response, params: &Params, shared: &Shared, dest: Option<us
                 ui.close();
             }
         }
+}
+
+/// Right-click menu of an effect knob: its FX modulation slot and MIDI learn.
+fn fx_knob_menu(r: &Response, params: &Params, shared: &Shared, (u, j): (usize, usize), name: &str, index: Option<usize>, log: bool) {
+    r.context_menu(|ui| {
+        ui.set_min_width(240.0);
+        match params.fx_mod_slot_for(u, j) {
+            Some(s) => {
+                mod_sliders(ui, params, D_FX[s], name);
+                if ui.button(format!("Stop modulating (frees {})", DESTS[D_FX[s]])).clicked() {
+                    for src in 0..NS {
+                        let _ = params.amount(src, D_FX[s]).set(0.0);
+                    }
+                    let _ = params.fx_mod[s].set(0.0);
+                    ui.close();
+                }
+            }
+            None => {
+                let free = (0..FX_MOD_SLOTS).any(|s| params.fx_mod_target(s).is_none());
+                if ui.add_enabled(free, egui::Button::new("Modulate this…")).on_hover_text("Uses one of the four FX modulation slots (FX A–D)").on_disabled_hover_text("All four FX slots are in use: stop one first").clicked() {
+                    params.fx_mod_assign(u, j);
+                }
+            }
+        }
+        ui.separator();
+        midi_learn_items(ui, shared, index, log);
     });
 }
 

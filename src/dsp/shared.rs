@@ -12,6 +12,8 @@ pub struct Shared {
     /// Last-played voice's modulation sources and scaled destination offsets.
     src: [AtomicU32; NS],
     dest: [AtomicU32; ND],
+    /// Compressor gain reduction (dB) over the last block.
+    comp_gr: AtomicU32,
     /// Last-played voice's MSEG playheads (0..1).
     mseg_pos: [AtomicU32; 2],
     live_pos: [AtomicU32; 2],
@@ -77,6 +79,14 @@ impl Shared {
         for (a, v) in self.dest.iter().zip(dest) {
             st(a, *v);
         }
+    }
+
+    pub fn set_comp_gr(&self, db: f32) {
+        st(&self.comp_gr, db);
+    }
+
+    pub fn comp_gr(&self) -> f32 {
+        ld(&self.comp_gr)
     }
 
     pub fn set_mseg_pos(&self, p: [f32; 2]) {

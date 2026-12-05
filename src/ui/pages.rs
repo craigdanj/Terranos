@@ -11,8 +11,6 @@ use egui::{self, Color32, Ui, Vec2};
 
 const ROW_GAP: f32 = 12.0;
 
-/// (parameter key, label, logarithmic)
-type FxKnobs<'a> = &'a [(&'a str, &'a str, bool)];
 
 /// A row of knobs whose labels share a baseline.
 fn knob_row(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
@@ -704,6 +702,27 @@ fn keys_module(app: &mut App, ui: &mut Ui) {
 // MOD
 // ===========================================================================
 
+/// Which effect setting each of FX A–D moves.
+fn fx_slot_targets(ui: &mut Ui, params: &Params) {
+    ui.horizontal(|ui| {
+        for s in 0..FX_MOD_SLOTS {
+            crug::caption(ui, DESTS[D_FX[s]]);
+            let cur = idx(&params.fx_mod[s]);
+            let name = |t: usize| if t == 0 { "—".to_string() } else { let (u, j) = params.fx_targets[t - 1]; params.fx_target_name(u, j) };
+            egui::ComboBox::from_id_salt(("fxslot", s)).width(118.0).selected_text(name(cur)).show_ui(ui, |ui| {
+                for t in 0..=params.fx_targets.len() {
+                    if ui.selectable_label(t == cur, name(t)).clicked() {
+                        let _ = params.fx_mod[s].set(t as f32);
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+    })
+    .response
+    .on_hover_text("FX A–D modulate effect settings: pick a setting here, or drag a source chip onto any knob on the FX page");
+}
+
 /// Dropping a source chip on a matrix column routes it to that destination.
 /// The columns are right-aligned in the matrix, `cell` wide with a 4 px gap.
 fn matrix_drop(ui: &mut Ui, r: &egui::Response, params: &Params, cell: Vec2) {
@@ -736,8 +755,8 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
         Module::new("MODULATION MATRIX").show(ui, |ui| {
             let mut m: Vec<Vec<f32>> = (0..NS).map(|s| (0..ND).map(|d| params.amount(s, d).get()).collect()).collect();
             let before = m.clone();
-            let mr = ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(62.0, 20.0)).accent(col::MOD));
-            matrix_drop(ui, &mr, &params, Vec2::new(62.0, 20.0));
+            let mr = ui.add(ModMatrix::new(&mut m, &SOURCES, &DESTS).cell_size(Vec2::new(50.0, 20.0)).accent(col::MOD));
+            matrix_drop(ui, &mr, &params, Vec2::new(50.0, 20.0));
             for s in 0..NS {
                 for d in 0..ND {
                     if m[s][d] != before[s][d] {
@@ -745,7 +764,12 @@ pub fn mod_page(app: &mut App, ui: &mut Ui) {
                     }
                 }
             }
-            ui.label(egui::RichText::new("Drag a cell up/down to set the amount · Shift for fine · double-click to clear · or drag a source chip onto any knob").small().weak());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Drag a cell up/down · Shift: fine · double-click: clear").small().weak())
+                    .on_hover_text("Or drag a source chip onto any knob");
+                ui.add_space(16.0);
+                fx_slot_targets(ui, &params);
+            });
         });
         ui.vertical(|ui| {
             Module::new("SOURCES").show(ui, |ui| {
@@ -899,134 +923,204 @@ pub fn arp_page(app: &mut App, ui: &mut Ui) {
 // FX
 // ===========================================================================
 
-pub fn fx_page(app: &mut App, ui: &mut Ui) {
-    let (params, shared) = (app.params.clone(), app.shared.clone());
-    ui.spacing_mut().item_spacing = Vec2::new(12.0, ROW_GAP);
-    let fxk = |slot: usize, key: &str| params.fx_param(slot, key).cloned();
-    ui.horizontal_top(|ui| {
-        let spec: [(usize, FxKnobs); 5] = [
-            (0, &[("drive", "DRIVE", false), ("mix", "MIX", false)]),
-            (
-                1,
-                &[
-                    ("rate_hz", "RATE", true),
-                    ("depth_ms", "DEPTH", false),
-                    ("mix", "MIX", false),
-                ],
-            ),
-            (
-                2,
-                &[
-                    ("rate_hz", "RATE", true),
-                    ("depth", "DEPTH", false),
-                    ("feedback", "FEEDBACK", false),
-                    ("mix", "MIX", false),
-                ],
-            ),
-            (
-                3,
-                &[
-                    ("time_ms", "TIME", true),
-                    ("feedback", "FEEDBACK", false),
-                    ("tone", "TONE", false),
-                    ("spread", "PING-PONG", false),
-                    ("mix", "MIX", false),
-                ],
-            ),
-            (
-                4,
-                &[
-                    ("rt60", "DECAY", true),
-                    ("damping_hz", "DAMPING", true),
-                    ("predelay_ms", "PREDELAY", false),
-                    ("diffusion", "DIFFUSION", false),
-                    ("modulation", "MOD", false),
-                    ("mix", "MIX", false),
-                ],
-            ),
-        ];
-        for (slot, knobs) in spec {
-            Module::new(FX_NAMES[slot])
-                .id_salt(("fx", slot))
-                .min_size(Vec2::new(269.0, 236.0))
-                .header(|ui| {
-                    power(ui, &params.fx_on[slot], col::FX);
-                    if slot == FX_DELAY {
-                        // header lays out right-to-left: reads "SYNC [switch] ⏻"
-                        ui.add_space(6.0);
-                        switch(ui, &params.delay_sync, col::FX)
-                            .on_hover_text("Lock the delay time to the tempo");
-                        crug::caption(ui, "SYNC");
-                    }
-                })
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
-                    let on = params.fx_on[slot].get() > 0.5;
-                    let synced = slot == FX_DELAY && params.delay_sync.get() > 0.5;
-                    let accent = if on { col::FX } else { Color32::from_gray(120) };
-                    let cols = 3;
-                    egui::Grid::new(("fxgrid", slot))
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            for (i, (key, label, log)) in knobs.iter().enumerate() {
-                                if *key == "time_ms" && synced {
-                                    div_knob(&params.delay_div, "TIME", 52.0, accent)
-                                        .show(ui, &params, &shared);
-                                } else if let Some(p) = fxk(slot, key) {
-                                    let mut k = knob(&p, label, 52.0, accent);
-                                    if *log {
-                                        k = k.log();
-                                    }
-                                    if *key == "drive" {
-                                        k = k.fmt(|v| format!("{v:.1}x"));
-                                    }
-                                    if *key == "rt60" {
-                                        k = k.fmt(|v| format!("{v:.1} s"));
-                                    }
-                                    k.show(ui, &params, &shared);
-                                }
-                                if (i + 1) % cols == 0 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                });
+#[derive(Clone, Copy)]
+struct FxMove(usize);
+
+/// The chain as a row of chips in processing order: drag one to reorder,
+/// click to switch it on or off.
+fn fx_chain(ui: &mut Ui, params: &Params) {
+    let order = params.fx_order();
+    let theme = crug::theme(ui.ctx());
+    ui.horizontal(|ui| {
+        crug::caption(ui, "SIGNAL CHAIN");
+        ui.add_space(6.0);
+        let dragging = egui::DragAndDrop::payload::<FxMove>(ui.ctx());
+        for (pos, &u) in order.iter().enumerate() {
+            let on = params.fx_on[u].get() > 0.5;
+            let (rect, r) = ui.allocate_exact_size(Vec2::new(104.0, 26.0), egui::Sense::click_and_drag());
+            r.dnd_set_drag_payload(FxMove(u));
+            if r.clicked() {
+                let _ = params.fx_on[u].set(if on { 0.0 } else { 1.0 });
+            }
+            let hot = r.contains_pointer() && dragging.as_ref().is_some_and(|d| d.0 != u);
+            let p = ui.painter();
+            let fill = if on { crug::paint::alpha(col::FX, 0.28) } else { theme.palette.well };
+            p.rect_filled(rect, 13.0, fill);
+            p.rect_stroke(rect, 13.0, egui::Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { Color32::WHITE } else { crug::paint::alpha(col::FX, if on { 0.9 } else { 0.35 }) }), egui::StrokeKind::Inside);
+            p.text(rect.center(), egui::Align2::CENTER_CENTER, FX_NAMES[u], egui::FontId::proportional(11.0), if on { Color32::WHITE } else { theme.palette.text_dim });
+            if r.dragged() {
+                if let Some(pp) = ui.ctx().pointer_interact_pos() {
+                    let lp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, r.id.with("f")));
+                    let fr = egui::Rect::from_center_size(pp, rect.size());
+                    lp.rect_filled(fr, 13.0, crug::paint::alpha(col::FX, 0.6));
+                    lp.text(fr.center(), egui::Align2::CENTER_CENTER, FX_NAMES[u], egui::FontId::proportional(11.0), Color32::WHITE);
+                }
+            }
+            if let Some(m) = r.dnd_release_payload::<FxMove>() {
+                params.move_fx(m.0, pos);
+            }
+            r.on_hover_text("Click: on/off · drag: move in the chain");
+            if pos + 1 < NFX {
+                ui.label(egui::RichText::new("›").color(theme.palette.text_dim));
+            }
         }
     });
+}
+
+/// Knobs for one effect: (setting key, label, log).
+fn fx_knobs(u: usize) -> &'static [(&'static str, &'static str, bool)] {
+    match u {
+        FX_DRIVE => &[("drive", "DRIVE", false), ("tone", "TONE", false), ("mix", "MIX", false)],
+        1 => &[("rate_hz", "RATE", true), ("depth_ms", "DEPTH", false), ("mix", "MIX", false)],
+        2 => &[("rate_hz", "RATE", true), ("depth", "DEPTH", false), ("feedback", "FEEDBACK", false), ("mix", "MIX", false)],
+        FX_DELAY => &[("time_ms", "TIME", true), ("feedback", "FEEDBACK", false), ("tone", "TONE", false), ("spread", "PING-PONG", false), ("mix", "MIX", false)],
+        4 => &[("rt60", "DECAY", true), ("damping_hz", "DAMPING", true), ("predelay_ms", "PREDELAY", false), ("diffusion", "DIFFUSION", false), ("modulation", "MOD", false), ("mix", "MIX", false)],
+        FX_EQ => &[("low_db", "LOW", false), ("low_hz", "LOW FREQ", true), ("mid_db", "MID", false), ("mid_hz", "MID FREQ", true), ("mid_q", "MID Q", true), ("high_db", "HIGH", false), ("high_hz", "HIGH FREQ", true)],
+        FX_COMP => &[("threshold_db", "THRESH", false), ("ratio", "RATIO", true), ("attack_ms", "ATTACK", true), ("release_ms", "RELEASE", true), ("makeup_db", "MAKEUP", false), ("mix", "MIX", false)],
+        _ => &[("cutoff", "CUTOFF", true), ("res", "RESO", false), ("drive", "DRIVE", false), ("mix", "MIX", false)],
+    }
+}
+
+fn eq_curve(ui: &mut Ui, params: &Params, accent: Color32) {
+    let g = |k: &str| params.fx_param(FX_EQ, k).map_or(0.0, |p| p.get());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(296.0, 40.0), egui::Sense::hover());
+    let theme = crug::theme(ui.ctx());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6.0, theme.palette.screen);
+    p.line_segment([egui::pos2(rect.left(), rect.center().y), egui::pos2(rect.right(), rect.center().y)], egui::Stroke::new(1.0, theme.palette.grid));
+    let pts: Vec<egui::Pos2> = (0..=120)
+        .map(|i| {
+            let f = 20.0 * 1000f32.powf(i as f32 / 120.0);
+            let db = crate::dsp::fx::eq_response_db(g("low_db"), g("low_hz"), g("mid_db"), g("mid_hz"), g("mid_q"), g("high_db"), g("high_hz"), f);
+            egui::pos2(rect.left() + rect.width() * i as f32 / 120.0, rect.center().y - (db / 18.0).clamp(-1.0, 1.0) * rect.height() * 0.45)
+        })
+        .collect();
+    crug::paint::glow_curve(&p, pts, 1.5, accent, 0.4);
+}
+
+fn fx_module(ui: &mut Ui, params: &Params, shared: &crate::dsp::shared::Shared, u: usize, pos: usize) {
+    Module::new(FX_NAMES[u])
+        .id_salt(("fx", u))
+        .min_size(Vec2::new(340.0, 196.0))
+        .header(|ui| {
+            power(ui, &params.fx_on[u], col::FX);
+            if ui.add_enabled(pos + 1 < NFX, IconButton::new(Icon::ChevronRight).ghost().diameter(22.0)).on_hover_text("Move later in the chain").clicked() {
+                params.move_fx(u, pos + 1);
+            }
+            if ui.add_enabled(pos > 0, IconButton::new(Icon::ChevronLeft).ghost().diameter(22.0)).on_hover_text("Move earlier in the chain").clicked() {
+                params.move_fx(u, pos - 1);
+            }
+            if u == FX_DELAY {
+                ui.add_space(6.0);
+                switch(ui, &params.delay_sync, col::FX).on_hover_text("Lock the delay time to the tempo");
+                crug::caption(ui, "SYNC");
+            }
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
+            ui.set_width(296.0);
+            let on = params.fx_on[u].get() > 0.5;
+            let accent = if on { col::FX } else { Color32::from_gray(120) };
+            let synced = u == FX_DELAY && params.delay_sync.get() > 0.5;
+            match u {
+                FX_DRIVE => {
+                    if let Some(t) = params.fx_param(u, "type") {
+                        segmented(ui, t, &crate::dsp::fx::DRIVE_TYPES, accent, 50.0).on_hover_text("SOFT: smooth saturation · HARD: clipping · TUBE: warm, uneven · FOLD: wave folding · CRUSH: bit and sample-rate reduction · RECT: rectifier, adds an octave");
+                    }
+                }
+                FX_FILTER => {
+                    if let Some(t) = params.fx_param(u, "type") {
+                        segmented(ui, t, &FX_FILTER_TYPES, accent, 50.0);
+                    }
+                }
+                FX_EQ => eq_curve(ui, params, accent),
+                _ => {}
+            }
+            let knobs = fx_knobs(u);
+            let cols = 4;
+            let d = if u == FX_EQ { 34.0 } else { 42.0 };
+            ui.horizontal_top(|ui| {
+                egui::Grid::new(("fxgrid", u)).spacing([8.0, 4.0]).show(ui, |ui| {
+                    for (i, (key, label, log)) in knobs.iter().enumerate() {
+                        if *key == "time_ms" && synced {
+                            div_knob(&params.delay_div, "TIME", d, accent).show(ui, params, shared);
+                        } else if let Some(p) = params.fx_param(u, key) {
+                            let j = params.fx[u].iter().position(|q| std::sync::Arc::ptr_eq(q, p)).unwrap_or(0);
+                            let mut k = knob(p, label, d, accent).fx_target(u, j);
+                            if *log {
+                                k = k.log();
+                            }
+                            k = match *key {
+                                "drive" if u == FX_DRIVE => k.fmt(|v| format!("{v:.1}x")),
+                                "rt60" => k.fmt(|v| format!("{v:.1} s")),
+                                "ratio" => k.fmt(|v| format!("{v:.1}:1")),
+                                "low_db" | "mid_db" | "high_db" | "threshold_db" | "makeup_db" => k.fmt(|v| format!("{v:+.1} dB")),
+                                _ => k,
+                            };
+                            k.show(ui, params, shared);
+                        }
+                        if (i + 1) % cols == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
+                if u == FX_COMP {
+                    let gr = if on { shared.comp_gr() } else { 0.0 };
+                    ui.vertical(|ui| {
+                        ui.add(Meter::new((gr / 24.0).clamp(0.0, 1.0)).size(Vec2::new(10.0, 120.0)).colors([(0.0, col::FX), (0.6, col::FX), (1.0, Color32::WHITE)])).on_hover_text(format!("Gain reduction {gr:.1} dB"));
+                        crug::caption(ui, "GR");
+                    });
+                }
+            });
+        });
+}
+
+pub fn fx_page(app: &mut App, ui: &mut Ui) {
+    let (params, shared) = (app.params.clone(), app.shared.clone());
+    ui.spacing_mut().item_spacing = Vec2::new(12.0, 10.0);
+    fx_chain(ui, &params);
+    let order = params.fx_order();
+    for row in 0..2 {
+        ui.horizontal_top(|ui| {
+            for pos in row * 4..row * 4 + 4 {
+                fx_module(ui, &params, &shared, order[pos], pos);
+            }
+        });
+    }
     let pairs = app.analysis.pairs(1024);
     ui.horizontal_top(|ui| {
-        Module::new("OUTPUT").show(ui, |ui| {
+        Module::new("").margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 let spec = app.analysis.spectrum.clone();
                 ui.add(
                     crug::Analyzer::new()
-                        .size(Vec2::new(870.0, 280.0))
+                        .size(Vec2::new(1000.0, 110.0))
                         .freq_range(20.0, 20_000.0)
                         .grid(&[50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0])
                         .spectrum(&spec)
                         .title("TERRANOS")
                         .radius(16.0),
                 );
-                ui.add(Goniometer::new(&pairs).size(280.0).tint(col::E2));
+                ui.add(Goniometer::new(&pairs).size(110.0).tint(col::E2));
                 ui.vertical(|ui| {
                     let a = &app.analysis;
                     ui.horizontal(|ui| {
                         ui.add(
                             Meter::new(a.peak[0])
                                 .peak(a.hold[0])
-                                .size(Vec2::new(12.0, 252.0))
-                                .segments(46),
+                                .size(Vec2::new(12.0, 92.0))
+                                .segments(18),
                         );
                         ui.add(
                             Meter::new(a.peak[1])
                                 .peak(a.hold[1])
-                                .size(Vec2::new(12.0, 252.0))
-                                .segments(46),
+                                .size(Vec2::new(12.0, 92.0))
+                                .segments(18),
                         );
                     });
                     crug::caption(ui, "L    R");
                 });
-                knob(&params.volume, "VOLUME", 64.0, Color32::from_gray(230))
+                knob(&params.volume, "VOLUME", 52.0, Color32::from_gray(230))
                     .show(ui, &params, &shared);
             });
         });
