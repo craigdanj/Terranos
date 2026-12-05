@@ -471,6 +471,28 @@ pub fn envelope(ui: &mut Ui, e: &EnvParams, size: egui::Vec2, accent: Color32) -
 }
 
 /// Tempo readout in the top bar: editable BPM, or the host's tempo when hosted.
+/// Audio-thread load: a small bar and a percentage. Turns red above 75 %.
+pub fn cpu_meter(ui: &mut Ui, shared: &Shared) -> Response {
+    let (avg, peak) = shared.cpu();
+    let theme = crug::theme(ui.ctx());
+    let hot = peak > 0.75;
+    let colour = if hot { Color32::from_rgb(235, 80, 70) } else if peak > 0.5 { super::col::ARP } else { super::col::AMP };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(74.0, 26.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.text(egui::pos2(rect.left(), rect.top() + 6.0), egui::Align2::LEFT_CENTER, "CPU", egui::FontId::proportional(10.0), theme.palette.text_dim);
+    p.text(egui::pos2(rect.right(), rect.top() + 6.0), egui::Align2::RIGHT_CENTER, format!("{:.0}%", (avg * 100.0).min(999.0)), egui::FontId::monospace(10.0), if hot { colour } else { theme.palette.text });
+    let bar = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 8.0), egui::vec2(rect.width(), 5.0));
+    p.rect_filled(bar, 2.0, theme.palette.well);
+    let w = |x: f32| bar.left() + bar.width() * x.clamp(0.0, 1.0);
+    p.rect_filled(egui::Rect::from_min_max(bar.min, egui::pos2(w(avg), bar.bottom())), 2.0, colour);
+    p.line_segment([egui::pos2(w(peak), bar.top() - 1.0), egui::pos2(w(peak), bar.bottom() + 1.0)], egui::Stroke::new(1.5, Color32::WHITE));
+    r.on_hover_text(format!(
+        "Audio processing load: {:.0}% on average, {:.0}% at the recent peak (the white mark).\nThis is the share of each audio block's time spent making sound; above 100% the audio breaks up. Fewer voices, less unison, 1× oversampling or a larger buffer help.",
+        avg * 100.0,
+        peak * 100.0
+    ))
+}
+
 pub fn tempo_box(ui: &mut Ui, params: &Params, shared: &Shared, host_clock: bool) {
     if host_clock {
         let mut t = shared.tempo();
@@ -498,7 +520,6 @@ pub fn tempo_box(ui: &mut Ui, params: &Params, shared: &Shared, host_clock: bool
         if r.changed() {
             let _ = params.bpm.set(t.clamp(40.0, 240.0));
         }
-        crug::caption(ui, "TEMPO");
     }
 }
 

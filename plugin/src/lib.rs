@@ -637,6 +637,18 @@ unsafe extern "C" fn process(
     }
 }
 
+/// Stable insertion sort by frame: no allocation, and nearly free for the
+/// almost-sorted lists hosts send.
+fn sort_events(ev: &mut [Event]) {
+    for i in 1..ev.len() {
+        let mut j = i;
+        while j > 0 && ev[j - 1].frame > ev[j].frame {
+            ev.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 unsafe fn process_inner(
     p: *const clap_plugin,
     context: *const clap_process,
@@ -669,8 +681,10 @@ unsafe fn process_inner(
             }
         }
         read_events(i, r, c.in_events, frames);
-        // the engine wants events in time order (CLAP lists are already sorted per list)
-        r.events.sort_by_key(|e| e.frame);
+        // the engine wants events in time order (CLAP lists are already sorted
+        // per list). Stable, and in place: `sort_by_key` would allocate a
+        // buffer for longer lists, which the audio thread must never do.
+        sort_events(&mut r.events);
         // transport: tempo and song position for synced LFOs, delay and arp
         let sr = f64::from_bits(i.sample_rate.load(Ordering::Relaxed));
         let mut t = Transport {
@@ -1170,5 +1184,19 @@ mod tests {
         assert!(!stepped("lfo1.rate") && !stepped("eng1.pos"));
         assert_eq!(format_param("lfo1.div", "", 6.0), "1/4");
         assert_eq!(format_param("f1.cutoff", "Hz", 2400.0), "2.40 kHz");
+    }
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+
+    #[test]
+    fn events_sort_stably_in_place() {
+        let on = |f: usize, n: u8| Event { frame: f, message: MidiMessage::NoteOn { channel: 0, note: n, velocity: 1 } };
+        let mut v = vec![on(5, 1), on(0, 2), on(5, 3), on(2, 4), on(0, 5)];
+        sort_events(&mut v);
+        let got: Vec<(usize, u8)> = v.iter().map(|e| match e.message { MidiMessage::NoteOn { note, .. } => (e.frame, note), _ => (0, 0) }).collect();
+        assert_eq!(got, vec![(0, 2), (0, 5), (2, 4), (5, 1), (5, 3)]);
     }
 }

@@ -87,6 +87,15 @@ validator (47/47).
 `cargo run -p terranos-clap --example host_check -- --gui shot.png` drives the
 plugin through the CLAP ABI like a DAW would and screenshots its editor.
 
+`tests/no_alloc.rs` installs a counting global allocator and drives the whole
+engine (every engine type, oversampling, the matrix and MSEGs, all eight
+effects reordered and modulated, the arpeggiator with scale and chord memory
+on its own clock and a host's, MPE, note expressions, MIDI learn and a bank
+swap) checking that the audio thread never allocates or frees memory. The
+plugin's host check does the same around the CLAP `process` call, including a
+block with 400 unsorted events. The top bar's **CPU** meter shows the audio
+thread's load (average and recent peak, measured each block).
+
 ## Presets
 
 Eighteen tagged factory presets ship in code (`src/presets.rs`). The preset

@@ -20,6 +20,35 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static CALLBACK: AtomicBool = AtomicBool::new(false);
+
+// --- allocation watch: counts allocator calls made inside the plugin's
+// `process` (the audio thread), which must be zero
+struct Counting;
+static AUDIO_ALLOCS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static IN_PROCESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn note_alloc() {
+    if IN_PROCESS.try_with(|w| w.get()).unwrap_or(false) {
+        AUDIO_ALLOCS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        note_alloc();
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        note_alloc();
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
+        note_alloc();
+        unsafe { std::alloc::System.realloc(p, l, n) }
+    }
+}
+#[global_allocator]
+static ALLOC: Counting = Counting;
 static FLUSH: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" fn host_ext(_: *const clap_host, id: *const c_char) -> *const c_void {
@@ -185,7 +214,9 @@ impl Plug {
             size: Some(ev_size),
             get: Some(ev_get),
         };
-        let mut out = Out(vec![]);
+        // room for every output event, so the host side of try_push doesn't
+        // allocate while we're watching the plugin
+        let mut out = Out(Vec::with_capacity(4096));
         let outl = clap_output_events {
             ctx: (&mut out as *mut Out).cast(),
             try_push: Some(out_push),
@@ -229,7 +260,9 @@ impl Plug {
             in_events: &inl,
             out_events: &outl,
         };
+        IN_PROCESS.with(|w| w.set(true));
         let status = unsafe { ((*self.p).process.unwrap())(self.p, &proc_) };
+        IN_PROCESS.with(|w| w.set(false));
         assert_eq!(status, CLAP_PROCESS_CONTINUE);
         (l, r, out.0)
     }
@@ -369,6 +402,13 @@ pub fn run(gui_out: Option<&str>) {
         audio.extend(plug.process(512, Events(ev), 150.0, beat, true).0);
         beat += 512.0 / sr * 150.0 / 60.0;
     }
+    // --- a busy block: many unsorted notes (the plugin sorts them) and
+    // parameter changes, none of which may allocate on the audio thread
+    let busy: Vec<_> = (0..400u32).map(|k| note(k % 3 != 2, 40 + (k * 7 % 40) as i16, 399 - k)).chain([param(id_of(&plug, "Filter 1 Cutoff"), 900.0)]).collect();
+    plug.process(512, Events(busy), 150.0, beat, true);
+    let allocs = AUDIO_ALLOCS.load(Ordering::Relaxed);
+    println!("audio thread: {allocs} allocator calls");
+    assert_eq!(allocs, 0, "the plugin allocated or freed memory in process()");
     let on = onsets(&audio, sr as f32);
     let gaps: Vec<f32> = on.windows(2).map(|w| w[1] - w[0]).collect();
     println!(

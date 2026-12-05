@@ -1272,6 +1272,7 @@ impl AudioProcessor for TerranosSynth {
     fn process(&mut self, buffer: &mut AudioBuffer<'_>, context: &ProcessContext<'_>) {
         let ch = buffer.channels();
         let frames = buffer.frames();
+        self.shared.block_started();
         self.swap_bank();
         // --- clock: the host's tempo when hosted, else the BPM parameter
         let t = context.transport;

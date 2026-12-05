@@ -27,11 +27,13 @@ struct Master {
     smooth: SmoothedValue,
     shared: Arc<Shared>,
     tap: Option<TapProducer>,
+    sample_rate: f32,
 }
 
 impl AudioProcessor for Master {
     fn prepare(&mut self, spec: ProcessSpec) -> Result<(), Error> {
         self.smooth = SmoothedValue::new(self.volume.get(), (spec.sample_rate * 0.02) as usize);
+        self.sample_rate = spec.sample_rate as f32;
         Ok(())
     }
     fn reset(&mut self) {}
@@ -59,6 +61,8 @@ impl AudioProcessor for Master {
             }
         }
         self.shared.add_peak(pl, pr);
+        // the synth marked the start of this block; it runs first in the graph
+        self.shared.block_finished(buffer.frames(), self.sample_rate);
     }
 }
 
@@ -82,6 +86,7 @@ pub fn build_engine(
         smooth: SmoothedValue::new(0.5, 960),
         shared: shared.clone(),
         tap,
+        sample_rate: 48_000.0,
     });
     Ok(engine)
 }

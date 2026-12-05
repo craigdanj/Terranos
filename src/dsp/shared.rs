@@ -12,6 +12,11 @@ pub struct Shared {
     /// Last-played voice's modulation sources and scaled destination offsets.
     src: [AtomicU32; NS],
     dest: [AtomicU32; ND],
+    /// CPU: when the current block started (ns since `clock_base`), the
+    /// smoothed load and the recent peak (fractions of real time).
+    block_start: AtomicU64,
+    cpu: AtomicU32,
+    cpu_peak: AtomicU32,
     /// Chord memory is waiting for a chord to be played.
     chord_learn: AtomicBool,
     /// Compressor gain reduction (dB) over the last block.
@@ -81,6 +86,34 @@ impl Shared {
         for (a, v) in self.dest.iter().zip(dest) {
             st(a, *v);
         }
+    }
+
+    /// Called as the audio thread starts a block.
+    pub fn block_started(&self) {
+        self.block_start.store(clock_ns(), Relaxed);
+    }
+
+    /// Called when the block is done: `frames` at `sample_rate` took this long.
+    pub fn block_finished(&self, frames: usize, sample_rate: f32) {
+        let start = self.block_start.load(Relaxed);
+        if start == 0 || frames == 0 {
+            return;
+        }
+        let took = clock_ns().saturating_sub(start) as f32 * 1e-9;
+        let load = took / (frames as f32 / sample_rate.max(1.0));
+        let dur = frames as f32 / sample_rate.max(1.0);
+        // ~0.3 s average; the peak falls by half a second at a time
+        let k = 1.0 - (-dur / 0.3).exp();
+        let avg = ld(&self.cpu);
+        st(&self.cpu, avg + (load - avg) * k);
+        let peak = ld(&self.cpu_peak);
+        st(&self.cpu_peak, load.max(peak * (-dur / 0.5).exp()));
+    }
+
+    /// Average and peak processing load as fractions of real time (1.0 = the
+    /// audio thread has no time to spare).
+    pub fn cpu(&self) -> (f32, f32) {
+        (ld(&self.cpu), ld(&self.cpu_peak))
     }
 
     pub fn start_chord_learn(&self, on: bool) {
@@ -288,5 +321,37 @@ impl Shared {
             f32::from_bits(self.peak[0].swap(0, Relaxed)),
             f32::from_bits(self.peak[1].swap(0, Relaxed)),
         )
+    }
+}
+
+/// Nanoseconds on a monotonic clock (never 0). Doesn't allocate.
+fn clock_ns() -> u64 {
+    static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let base = *BASE.get_or_init(std::time::Instant::now);
+    base.elapsed().as_nanos() as u64 + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_load_is_time_taken_over_block_length() {
+        let s = Shared::default();
+        assert_eq!(s.cpu(), (0.0, 0.0));
+        // a 1 ms block that took at least 3 ms: over 300 % at the peak
+        s.block_started();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        s.block_finished(48, 48_000.0);
+        let (avg, peak) = s.cpu();
+        assert!(peak >= 3.0, "{peak}");
+        assert!(avg > 0.0 && avg < peak);
+        // quick blocks pull the average down and let the peak fall
+        for _ in 0..2_000 {
+            s.block_started();
+            s.block_finished(480, 48_000.0);
+        }
+        let (avg2, peak2) = s.cpu();
+        assert!(avg2 < 0.05 && peak2 < 0.5, "{avg2} {peak2}");
     }
 }
