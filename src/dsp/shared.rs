@@ -12,6 +12,8 @@ pub struct Shared {
     /// Last-played voice's modulation sources and scaled destination offsets.
     src: [AtomicU32; NS],
     dest: [AtomicU32; ND],
+    /// Chord memory is waiting for a chord to be played.
+    chord_learn: AtomicBool,
     /// Compressor gain reduction (dB) over the last block.
     comp_gr: AtomicU32,
     /// Last-played voice's MSEG playheads (0..1).
@@ -79,6 +81,14 @@ impl Shared {
         for (a, v) in self.dest.iter().zip(dest) {
             st(a, *v);
         }
+    }
+
+    pub fn start_chord_learn(&self, on: bool) {
+        self.chord_learn.store(on, Relaxed);
+    }
+
+    pub fn chord_learning(&self) -> bool {
+        self.chord_learn.load(Relaxed)
     }
 
     pub fn set_comp_gr(&self, db: f32) {

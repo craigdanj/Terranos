@@ -785,4 +785,30 @@ mod tests {
         assert!((sh.source(SRC_SLIDE) - 0.25).abs() < 1e-6);
         assert!((sh.source(SRC_AFTER) - 1.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn chord_memory_plays_and_learns_without_the_arp() {
+        let p = mpe_params(false);
+        p.arp.chord_mem.set(1.0).unwrap();
+        let (_, sh) = run_events(&p, &[(0, on(0, 60))], 2_400);
+        assert_eq!(sh.voices(), 3, "a triad from one key");
+        // releasing the key releases the whole chord
+        let (_, sh) = run_events(&p, &[(0, on(0, 60)), (512, MidiMessage::NoteOff { channel: 0, note: 60, velocity: 0 })], 9_600);
+        assert_eq!(sh.voices(), 0);
+        // learn: play a minor chord, let go → stored and switched on
+        let q = mpe_params(false);
+        let bank = Arc::new(factory_bank().unwrap());
+        let shared = Arc::new(Shared::default());
+        shared.start_chord_learn(true);
+        let mut engine = crate::dsp::build_engine(&q, &bank, &shared, None).unwrap();
+        engine.prepare(ProcessSpec { sample_rate: 48_000.0, max_block_frames: 256, channels: 2 }).unwrap();
+        let mut buf = vec![0.0; 512];
+        let ev: Vec<Event> = [50u8, 53, 57].iter().map(|&n| Event { frame: 0, message: on(0, n) }).collect();
+        engine.process(&mut buf, &ev).unwrap();
+        let off: Vec<Event> = [50u8, 53, 57].iter().map(|&n| Event { frame: 0, message: MidiMessage::NoteOff { channel: 0, note: n, velocity: 0 } }).collect();
+        engine.process(&mut buf, &off).unwrap();
+        assert!(!shared.chord_learning());
+        assert_eq!(q.arp.chord.get() as u32, 0b1000_1001);
+        assert_eq!(q.arp.chord_mem.get(), 1.0);
+    }
 }
